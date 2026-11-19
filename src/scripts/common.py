@@ -1,0 +1,115 @@
+"""公共底层：为配置、安装与命令入口提供共享的异常、摘要与文件操作。
+
+Blocked：已识别的阻断条件，由 harness.py 转为结构化结果，退出码 2。
+DecisionRequired：需要人工决定的条件，由 harness.py 转为结构化结果，退出码 3。
+sha(data)：对完整字节计算 SHA-256，不排除任何业务或流程字段。
+save(path, data)：创建父目录并写入 bytes、UTF-8 文本或 JSON；会覆盖指定文件，
+    不自行备份、不检测并发、不提供原子写入，调用者负责归属与冲突检查。
+safe(root, relative)：解析并校验路径位于指定根目录内，拒绝越界路径与符号链接。
+
+本模块无命令行入口，被其他脚本以短名导入（flat-import）；除 save 外不主动写文件。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+
+class Blocked(ValueError):
+    """已识别的阻断条件，由上层转为结构化结果并返回退出码 2。
+
+    Attributes:
+        data: 可选的附加数据，由 harness 渲染进结果的 ``data`` 字段；
+            例如 doctor 阻断时携带完整 ``issues`` 清单，默认空字典。
+    """
+
+    def __init__(self, reason: str, data: dict[str, object] | None = None) -> None:
+        """保存阻断原因与可选附加数据。
+
+        Args:
+            reason: 阻断原因（同时作为 ``str(error)`` 与首要 reasonCode）。
+            data: 附加的结构化数据；为 None 时视为空字典。
+        """
+        super().__init__(reason)
+        self.data: dict[str, object] = data if data is not None else {}
+
+
+class DecisionRequired(Exception):
+    """需要人工决定的条件，由上层转为结构化结果并返回退出码 3。
+
+    本类为本产品对 v1.13 公共底层的唯一扩展：设计约定「无 TTY 不猜」，
+    需要用户在候选中拍板时以退出码 3 表达，而不是伪装成阻断或执行错误。
+
+    Attributes:
+        data: 可选的附加数据，例如 init 要求选模板时携带候选清单。
+    """
+
+    def __init__(self, reason: str, data: dict[str, object] | None = None) -> None:
+        """保存决策原因与可选附加数据。
+
+        Args:
+            reason: 决策原因（同时作为 ``str(error)`` 与首要 reasonCode）。
+            data: 附加的结构化数据；为 None 时视为空字典。
+        """
+        super().__init__(reason)
+        self.data: dict[str, object] = data if data is not None else {}
+
+
+def sha(data: bytes) -> str:
+    """计算字节内容的 SHA-256 摘要。
+
+    Args:
+        data: 待摘要的完整字节内容。
+
+    Returns:
+        64 位小写十六进制摘要字符串。
+    """
+    return hashlib.sha256(data).hexdigest()
+
+
+def save(path: Path | str, data: bytes | str | dict[str, object]) -> None:
+    """写入文件，父目录缺失时自动创建。
+
+    Args:
+        path: 目标文件路径。
+        data: bytes 原样写入；str 按 UTF-8 写入；dict 转为缩进 2 的 JSON 文本。
+
+    文本一律按 UTF-8 字节写入、不做平台换行转换（LF 原样保留）：
+    受管文件的哈希用于判定「是否被人工改动」，若按平台把 LF 转成 CRLF，
+    同一份内容在不同系统上的哈希会不同，校验误判为冲突。
+
+    Raises:
+        OSError: 目录无法创建或文件无法写入。
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        target.write_bytes(data)
+        return
+    if isinstance(data, str):
+        text = data
+    else:
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    target.write_bytes(text.encode("utf-8"))
+
+
+def safe(root: Path | str, relative: Path | str) -> Path:
+    """解析相对路径并保证其位于指定根目录内。
+
+    Args:
+        root: 允许写入的根目录。
+        relative: 相对根目录的路径。
+
+    Returns:
+        解析后的绝对路径（未创建文件）。
+
+    Raises:
+        Blocked: 目标越出根目录，或目标本身是符号链接。
+    """
+    root_path = Path(root).resolve()
+    result = root_path / relative
+    if not result.resolve().is_relative_to(root_path) or result.is_symlink():
+        raise Blocked("unsafe_path: " + str(relative))
+    return result

@@ -1,0 +1,287 @@
+"""成品组装用例：MD frontmatter 稳定性、TOML 转义、发现目录写盘与幂等。
+
+用例直接用发布包自带的四份 manifest 与 header-spec、以及真实 agent 正文驱动，
+不复制数据文件内容，避免数据与用例双维护。
+"""
+
+from __future__ import annotations
+
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from typing import Any
+
+import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+
+import yaml
+
+import adapters
+import assemble
+from common import Blocked
+
+TOOLS = ("opencode", "codebuddy", "claude-code", "codex")
+TOML_TOOLS = ("codex",)
+MARKDOWN_TOOLS = ("opencode", "codebuddy", "claude-code")
+AGENT = "dev-code"
+TRIPLE_QUOTES = '"' * 3
+BODY = (
+    "# 角色：测试正文\n"
+    "\n"
+    "含反斜杠 C:\\temp\\a.txt、三引号 " + TRIPLE_QUOTES + " 片段与制表符\t。\n"
+)
+
+
+class AssembleBaselineTests(unittest.TestCase):
+    """成品结构基线：两种格式的骨架、字段顺序与模型字段禁令。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+        cls.manifests = {tool: adapters.load_manifest(tool) for tool in TOOLS}
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def product(
+        self, tool: str, agent: str = AGENT, body: str = BODY
+    ) -> dict[str, Any]:
+        """组装指定工具的单个成品（主目录注入临时目录，绝不写真实主目录）。
+
+        Args:
+            tool: 工具名。
+            agent: agent 名。
+            body: 正文全文。
+
+        Returns:
+            成品字典。
+        """
+        return assemble.assemble_agent(
+            self.manifests[tool], self.header_spec, agent, body, self.home
+        )
+
+    def frontmatter(self, content: str) -> dict[str, Any]:
+        """取出 Markdown 成品的 frontmatter 并解析。
+
+        Args:
+            content: 成品全文。
+
+        Returns:
+            解析后的 frontmatter 字典。
+        """
+        self.assertTrue(content.startswith("---\n"), "Markdown 成品必须以 frontmatter 开头")
+        head = content[4:].partition("\n---\n")[0]
+        return yaml.safe_load(head)
+
+    def test_codex_output_escapes_triple_quotes(self) -> None:
+        content = self.product("codex")["content"]
+
+        self.assertEqual(
+            content.count(TRIPLE_QUOTES),
+            2,
+            "正文中的三引号必须转义，成品中只保留起止两个分隔符",
+        )
+        parsed = tomllib.loads(content)
+        body = parsed["developer_instructions"]
+        self.assertIn(TRIPLE_QUOTES, body, "转义后再解析必须还原出原始三引号")
+        self.assertIn("\\temp\\a.txt", body, "反斜杠必须还原为原始字符")
+        self.assertTrue(body.startswith("# 角色：测试正文"), "正文首行不得被破坏")
+
+    def test_codex_escapes_control_characters(self) -> None:
+        content = self.product("codex", body="# x\n\n含响铃 \x07 字符的正文\n")["content"]
+
+        self.assertNotIn("\x07", content, "控制字符必须转义为 \\uXXXX 形式")
+        self.assertIn("\\u0007", content, "转义后应为 TOML 合法转义序列")
+        parsed = tomllib.loads(content)
+        self.assertIn("\x07", parsed["developer_instructions"], "解析后必须还原原始控制字符")
+
+    def test_markdown_frontmatter_is_followed_by_body(self) -> None:
+        content = self.product("opencode")["content"]
+
+        fields = self.frontmatter(content)
+        self.assertEqual(fields["name"], AGENT)
+        self.assertTrue(fields["description"], "description 必填")
+        body = content.partition("\n---\n")[2]
+        self.assertTrue(body.startswith("\n# 角色：测试正文"), "frontmatter 与正文之间留一个空行")
+
+    def test_markdown_field_order_follows_manifest_field_map(self) -> None:
+        fields = self.frontmatter(self.product("claude-code")["content"])
+        self.assertEqual(
+            list(fields),
+            ["name", "description", "tools", "effort"],
+            "字段顺序必须按 manifest 的 field_map 声明顺序，保证哈希稳定",
+        )
+
+    def test_codebuddy_appends_fixed_fields_last(self) -> None:
+        fields = self.frontmatter(self.product("codebuddy")["content"])
+        self.assertEqual(
+            list(fields)[-2:],
+            ["enabled", "enabledAutoRun"],
+            "工具级固定字段追加在角色字段之后",
+        )
+        self.assertTrue(fields["enabled"], "fixed 取值原样写入")
+
+    def test_no_model_field_is_generated(self) -> None:
+        for tool in MARKDOWN_TOOLS:
+            with self.subTest(tool=tool):
+                fields = self.frontmatter(self.product(tool)["content"])
+                self.assertNotIn("model", fields, "模型一律不生成（各人用工具默认）")
+        parsed = tomllib.loads(self.product("codex")["content"])
+        self.assertNotIn("model", parsed, "TOML 成品同样不得生成 model")
+
+    def test_codex_maps_temperature_to_effort_band(self) -> None:
+        low = tomllib.loads(self.product("codex")["content"])
+        medium = tomllib.loads(self.product("codex", "dev-design")["content"])
+
+        self.assertEqual(
+            low["model_reasoning_effort"], "low", "dev-code 温度 0.3 落 low 档"
+        )
+        self.assertEqual(
+            medium["model_reasoning_effort"], "medium", "dev-design 温度 0.5 落 medium 档"
+        )
+        self.assertEqual(low["sandbox_mode"], "workspace-write", "权限级别降级为 sandbox_mode")
+
+    def test_product_path_uses_discovery_user_directory(self) -> None:
+        product = self.product("opencode")
+        expected = adapters.discovery_dir(
+            self.manifests["opencode"], "user", self.home
+        ) / (AGENT + ".md")
+        self.assertEqual(product["path"], expected, "落盘路径为发现目录/agent 名.扩展名")
+
+
+class AssembleWriteTests(unittest.TestCase):
+    """批量组装与写盘：覆盖全部声明 agent、dry-run 不落盘、幂等。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+        cls.manifests = {tool: adapters.load_manifest(tool) for tool in TOOLS}
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_assemble_all_covers_declared_agents(self) -> None:
+        products = assemble.assemble_all(
+            self.manifests["opencode"], self.header_spec, home=self.home
+        )
+
+        self.assertEqual(
+            [product["agent"] for product in products],
+            adapters.declared_agents(self.header_spec),
+            "成品顺序必须与 header-spec 声明顺序一致",
+        )
+        self.assertEqual(len(products), 7, "七个 agent 正文都必须可组装")
+
+    def test_write_products_writes_files_and_is_byte_stable(self) -> None:
+        first = assemble.assemble_all(
+            self.manifests["codex"], self.header_spec, home=self.home
+        )
+        paths = assemble.write_products(first)
+
+        for product, path in zip(first, paths):
+            self.assertEqual(
+                path.read_text(encoding="utf-8"), product["content"], "写盘内容必须与组装结果一致"
+            )
+        second = assemble.assemble_all(
+            self.manifests["codex"], self.header_spec, home=self.home
+        )
+        self.assertEqual(
+            [product["content"] for product in first],
+            [product["content"] for product in second],
+            "同一输入重复组装必须字节一致（否则 update 会误判人工改动）",
+        )
+
+    def test_dry_run_returns_paths_without_writing(self) -> None:
+        products = assemble.assemble_all(
+            self.manifests["claude-code"], self.header_spec, home=self.home
+        )
+        paths = assemble.write_products(products, dry_run=True)
+
+        self.assertEqual(len(paths), len(products))
+        self.assertTrue(all(not path.exists() for path in paths), "dry-run 不得写任何文件")
+
+    def test_assemble_selected_agents_only(self) -> None:
+        products = assemble.assemble_all(
+            self.manifests["opencode"],
+            self.header_spec,
+            home=self.home,
+            agents=["dev-code"],
+        )
+        self.assertEqual([product["agent"] for product in products], ["dev-code"])
+
+
+class AssembleGuardTests(unittest.TestCase):
+    """异常路径：缺正文、正文自带 frontmatter、空正文、非法 agent 名、未声明 agent。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+        cls.manifest = adapters.load_manifest("opencode")
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_missing_body_file_blocks(self) -> None:
+        with self.assertRaises(Blocked) as caught:
+            assemble.assemble_all(self.manifest, self.header_spec, self.root, self.root)
+        self.assertIn("assemble_missing_body", str(caught.exception))
+
+    def test_body_with_frontmatter_blocks(self) -> None:
+        with self.assertRaises(Blocked) as caught:
+            assemble.assemble_agent(
+                self.manifest,
+                self.header_spec,
+                AGENT,
+                "---\nname: x\n---\n正文",
+                self.root,
+            )
+        self.assertIn("assemble_body_has_frontmatter", str(caught.exception))
+
+    def test_empty_body_blocks(self) -> None:
+        with self.assertRaises(Blocked) as caught:
+            assemble.assemble_agent(
+                self.manifest, self.header_spec, AGENT, "   \n\t\n", self.root
+            )
+        self.assertIn("assemble_empty_body", str(caught.exception))
+
+    def test_invalid_agent_name_blocks(self) -> None:
+        with self.assertRaises(Blocked) as caught:
+            assemble.assemble_agent(
+                self.manifest, self.header_spec, "../evil", "# x\n", self.root
+            )
+        self.assertIn("invalid_agent_name", str(caught.exception))
+
+    def test_undeclared_agent_blocks(self) -> None:
+        with self.assertRaises(Blocked) as caught:
+            assemble.assemble_all(
+                self.manifest,
+                self.header_spec,
+                self.root,
+                self.root,
+                agents=["no-such-agent"],
+            )
+        self.assertIn("header_spec_missing_agent", str(caught.exception))
+
+    def test_unsupported_toml_value_blocks(self) -> None:
+        manifest = dict(adapters.load_manifest("codex"))
+        with self.assertRaises(Blocked) as caught:
+            assemble.render(
+                manifest, {"name": "x", "description": "y", "extra": None}, "# x\n"
+            )
+        self.assertIn("assemble_unsupported_value", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

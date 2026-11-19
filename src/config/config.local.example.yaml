@@ -1,0 +1,14 @@
+# 个人本机覆盖样例：由 zmcpz-harness init 播种为 <项目>/zmcpz-harness/config.local.yaml（不入库）。
+# 只能按 id 覆盖已声明来源的 localPath，不得改动 entry / version 等共享强制项。
+version: 1
+productSources: []
+knowledgeSources: []
+
+# 本机不存在该来源时留空即可：空列表不会清空团队共享来源。
+# ---- 形状参考 ----
+# productSources:
+#   - id: pc-prd
+#     localPath: D:/Team/product-records/pc
+# knowledgeSources:
+#   - id: project-kb
+#     localPath: D:/Team/kb/project

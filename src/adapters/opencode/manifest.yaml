@@ -1,0 +1,68 @@
+# OpenCode 适配清单（工具格式层）：只描述「本工具长什么样」，不含任何角色语义。
+# 字段约定见 ../README.md；adapters.py 只读本文件，不写 `if tool == "opencode"` 式分支。
+schema: adapter-manifest/v1
+tool: opencode
+display: OpenCode
+format: md
+extension: .md
+
+# 发现目录：user 级本期实际写入；project 级仅登记（本期不落地）。
+discovery:
+  user: ~/.opencode/agents
+  project: .opencode/agents
+
+# 语义键 → 本工具 frontmatter 字段名；未列出的语义键由 downgrade 处理。
+field_map:
+  name: name
+  description: description
+  mode: mode
+  temperature: temperature
+  tools: tools
+  permission: permission
+
+# 工具级固定字段：与角色无关，原样写入每个成品 frontmatter。
+fixed: {}
+
+# 工具名映射：header-spec 的语义工具键 → 本工具工具键（null 表示本工具无对应能力）。
+tools:
+  style: booleans
+  names:
+    read: read
+    write: write
+    edit: edit
+    bash: bash
+    webfetch: webfetch
+    task: task
+    skill: null
+
+# 降级策略：命中即执行映射并回报 downgrades[]，不静默丢弃。
+downgrade:
+  temperature:
+    strategy: keep
+    reason: OpenCode 原生支持 temperature，无需降级
+  mode:
+    strategy: map
+    field: mode
+    map:
+      primary: primary
+      subagent: subagent
+  permission:
+    strategy: path
+    reason: OpenCode 支持路径级 permission 对象，header-spec 的 edit/bash 规则原样写入
+  tools:
+    strategy: booleans
+    reason: "OpenCode 用 {工具键: true} 形式开关工具"
+
+capability:
+  mode: native
+  temperature: native
+  permission: native
+  tools: native
+
+notes:
+  verified: false
+  sources:
+    - https://opencode.ai/docs/agents/
+  pending:
+    - user 级发现目录 ~/.opencode/agents 的确切路径需实测（含 Windows 下是否同样落在用户主目录）
+    - skill 语义键在 OpenCode 中的等效工具名未查证，当前按无对应能力处理（降级为省略）

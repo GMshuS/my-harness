@@ -1,0 +1,384 @@
+"""成品组装：正文 + 角色取值 + 工具格式 → 目标工具的 agent 成品文件。
+
+调用：``installation``（install / update）逐个工具调用本模块；``doctor`` 可用 ``render`` 反查结构。
+输入：``agents/<名>.md`` 正文（纯 Markdown、无 frontmatter）+ ``agents/header-spec.yaml``
+      （角色取值层，经 ``adapters.resolve_header`` 映射）+ ``adapters/<tool>/manifest.yaml``
+      （工具格式层：``format`` / ``field_map`` / ``fixed`` / ``body_field`` / ``discovery``）。
+输出：``assemble_agent`` → ``{agent, tool, path, content, downgrades}``；
+      ``assemble_all`` → 按 header-spec 声明顺序的成品清单；``write_products`` → 已写路径清单。
+
+两种成品：
+
+- ``md``：``---\\n<yaml frontmatter>\\n---\\n\\n<正文>``；frontmatter 字段顺序 = ``field_map``
+  声明顺序 + ``fixed``，保证同一输入多次组装字节一致（否则 update 会误判为人工改动）。
+- ``toml``：``name`` / ``description`` 等字段平铺，正文写入 ``body_field``（Codex 为
+  ``developer_instructions``），用三引号包裹并转义 ``"``、反斜杠与控制字符。
+
+副作用：``write_products`` 按成品声明的路径写文件；其余函数只读、不联网。
+归属与冲突（是否覆盖人工改动）不属本模块，由 ``installation`` 的归属清单判定。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+import adapters
+from common import Blocked, save
+
+SRC_DIR = Path(__file__).resolve().parent.parent
+AGENTS_DIR = SRC_DIR / "agents"
+
+BODY_SUFFIX = ".md"
+MARKDOWN_FORMAT = "md"
+TOML_FORMAT = "toml"
+FRONTMATTER_DELIMITER = "---"
+BODY_HEAD_SEPARATOR = "\n\n"
+BODY_FRONTMATTER_MARK = "---"
+
+# 成品必备字段：任何工具都必须能承载 name / description（adapters 亦已校验 field_map）。
+REQUIRED_FIELDS = ("name", "description")
+# 路径安全：agent 名不得含分隔符，防拼出目录外的路径。
+PATH_SEPARATORS = ("/", "\\", "..")
+# TOML 裸键允许的字符集；不满足时按键名字符串输出。
+BARE_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+# 多行基本字符串允许原样保留的控制字符（其余需转义）。
+ALLOWED_CONTROL_CHARS = frozenset({"\n", "\t"})
+ESCAPED_CHARS = {"\\": "\\\\", '"': '\\"'}
+
+
+def assemble_agent(
+    manifest: dict[str, Any],
+    header_spec: dict[str, Any],
+    agent: str,
+    body: str,
+    home: Path | str | None = None,
+) -> dict[str, Any]:
+    """组装单个 agent 的成品（不写盘）。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        header_spec: 已校验的角色取值层。
+        agent: agent 名（须在 header-spec 中声明）。
+        body: 正文全文（纯 Markdown，无 frontmatter）。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+
+    Returns:
+        ``{"agent", "tool", "path", "content", "downgrades"}``；``path`` 为发现目录下的成品路径。
+
+    Raises:
+        Blocked: agent 名非法、正文缺失或自带 frontmatter、字段映射失败、必需字段缺失。
+    """
+    _validate_agent_name(agent)
+    resolved = adapters.resolve_header(manifest, header_spec, agent)
+    fields = resolved["fields"]
+    content = render(manifest, fields, body)
+    directory = adapters.discovery_dir(manifest, "user", home)
+    return {
+        "agent": agent,
+        "tool": str(manifest.get("tool")),
+        "path": directory / (agent + str(manifest["extension"])),
+        "content": content,
+        "downgrades": resolved["downgrades"],
+    }
+
+
+def assemble_all(
+    manifest: dict[str, Any],
+    header_spec: dict[str, Any],
+    agents_dir: Path | str | None = None,
+    home: Path | str | None = None,
+    agents: Any = None,
+) -> list[dict[str, Any]]:
+    """组装一个工具下的全部（或指定）agent 成品。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        header_spec: 已校验的角色取值层。
+        agents_dir: 正文目录；为空时取发布包 ``agents/``。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+        agents: 指定 agent 名序列；为空时取 header-spec 声明的全部 agent。
+
+    Returns:
+        成品清单，顺序与 header-spec 声明顺序一致。
+
+    Raises:
+        Blocked: 指定了未声明的 agent，或某个正文文件缺失。
+    """
+    declared = adapters.declared_agents(header_spec)
+    selected = list(agents) if agents else declared
+    unknown = [agent for agent in selected if agent not in declared]
+    if unknown:
+        raise Blocked("header_spec_missing_agent: " + ",".join(unknown))
+    return [
+        assemble_agent(manifest, header_spec, agent, read_body(agent, agents_dir), home)
+        for agent in selected
+    ]
+
+
+def read_body(agent: str, agents_dir: Path | str | None = None) -> str:
+    """读取某个 agent 的正文。
+
+    Args:
+        agent: agent 名。
+        agents_dir: 正文目录；为空时取发布包 ``agents/``。
+
+    Returns:
+        正文全文（UTF-8）。
+
+    Raises:
+        Blocked: 正文文件不存在。
+        OSError: 文件不可读。
+    """
+    _validate_agent_name(agent)
+    base = Path(agents_dir) if agents_dir is not None else AGENTS_DIR
+    path = base / (agent + BODY_SUFFIX)
+    if not path.is_file():
+        raise Blocked("assemble_missing_body: " + str(path))
+    return path.read_text(encoding="utf-8")
+
+
+def render(manifest: dict[str, Any], fields: dict[str, Any], body: str) -> str:
+    """按 manifest 声明的格式把字段与正文渲染成成品文本。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        fields: ``adapters.map_role`` 产出的工具字段字典。
+        body: 正文全文（纯 Markdown）。
+
+    Returns:
+        成品文件全文（Markdown 含 frontmatter，TOML 含正文字段）。
+
+    Raises:
+        Blocked: 格式未登记、必需字段缺失、正文为空或自带 frontmatter、字段类型无法序列化。
+    """
+    text = _normalize_body(body)
+    _validate_fields(fields)
+    ordered = ordered_fields(manifest, fields)
+    if manifest["format"] == MARKDOWN_FORMAT:
+        return _render_markdown(ordered, text)
+    if manifest["format"] == TOML_FORMAT:
+        return _render_toml(manifest, ordered, text)
+    raise Blocked("adapter_invalid_manifest: format=" + str(manifest.get("format")))
+
+
+def ordered_fields(
+    manifest: dict[str, Any], fields: dict[str, Any]
+) -> list[tuple[str, Any]]:
+    """按稳定顺序排列成品头部字段。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        fields: 工具字段字典。
+
+    Returns:
+        ``(字段名, 取值)`` 序列：先按 ``field_map`` 声明顺序取已产出的字段，
+        再补未在 ``field_map`` 中声明的字段（保证不丢），最后追加 ``fixed``。
+    """
+    pairs: list[tuple[str, Any]] = []
+    seen: set[str] = set()
+    for key in manifest.get("field_map", {}).values():
+        name = str(key)
+        if name in fields and name not in seen:
+            pairs.append((name, fields[name]))
+            seen.add(name)
+    for name, value in fields.items():
+        if name not in seen:
+            pairs.append((name, value))
+            seen.add(name)
+    for name, value in (manifest.get("fixed") or {}).items():
+        pairs.append((str(name), value))
+    return pairs
+
+
+def write_products(
+    products: list[dict[str, Any]], dry_run: bool = False
+) -> list[Path]:
+    """把成品写入各自发现目录。
+
+    Args:
+        products: ``assemble_agent`` / ``assemble_all`` 的返回值。
+        dry_run: 为真时只返回目标路径，不写任何文件。
+
+    Returns:
+        目标路径清单（顺序与入参一致）。
+
+    Raises:
+        OSError: 目录无法创建或文件无法写入。
+    """
+    paths: list[Path] = []
+    for product in products:
+        path = Path(product["path"])
+        paths.append(path)
+        if dry_run:
+            continue
+        save(path, str(product["content"]))
+    return paths
+
+
+def _validate_agent_name(agent: str) -> None:
+    """校验 agent 名可安全拼进文件路径。
+
+    Args:
+        agent: agent 名。
+
+    Raises:
+        Blocked: 名称为空、含路径分隔符或为上层目录。
+    """
+    if not agent or any(separator in agent for separator in PATH_SEPARATORS):
+        raise Blocked("invalid_agent_name: " + str(agent))
+
+
+def _validate_fields(fields: dict[str, Any]) -> None:
+    """校验成品必备字段存在。
+
+    Args:
+        fields: 工具字段字典。
+
+    Raises:
+        Blocked: 缺 ``name`` 或 ``description``。
+    """
+    for name in REQUIRED_FIELDS:
+        if not fields.get(name):
+            raise Blocked("adapter_missing_field: " + name)
+
+
+def _normalize_body(body: str) -> str:
+    """统一换行与结尾，并拒绝自带 frontmatter 的正文。
+
+    Args:
+        body: 正文全文。
+
+    Returns:
+        规范化后的正文（``\\n`` 结尾）。
+
+    Raises:
+        Blocked: 正文为空，或正文以 frontmatter 分隔符开头。
+    """
+    if not isinstance(body, str) or not body.strip():
+        raise Blocked("assemble_empty_body")
+    text = body.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if text.lstrip().startswith(BODY_FRONTMATTER_MARK):
+        raise Blocked("assemble_body_has_frontmatter")
+    return text + "\n"
+
+
+def _render_markdown(ordered: list[tuple[str, Any]], body: str) -> str:
+    """渲染 Markdown 成品：YAML frontmatter + 空行 + 正文。
+
+    Args:
+        ordered: 已排序的头部字段。
+        body: 规范化后的正文。
+
+    Returns:
+        成品全文。
+    """
+    frontmatter = yaml.safe_dump(
+        dict(ordered), allow_unicode=True, sort_keys=False, default_flow_style=False
+    )
+    head = FRONTMATTER_DELIMITER + "\n" + frontmatter + FRONTMATTER_DELIMITER
+    return head + BODY_HEAD_SEPARATOR + body
+
+
+def _render_toml(
+    manifest: dict[str, Any], ordered: list[tuple[str, Any]], body: str
+) -> str:
+    """渲染 TOML 成品：字段平铺 + 正文字段（三引号多行字符串）。
+
+    Args:
+        manifest: 已校验的工具 manifest（取 ``body_field``）。
+        ordered: 已排序的头部字段。
+        body: 规范化后的正文。
+
+    Returns:
+        成品全文。
+    """
+    body_field = str(manifest.get("body_field"))
+    pairs = _toml_ordered(ordered)
+    lines = [_toml_line(name, value) for name, value in pairs]
+    lines.append(_toml_key(body_field) + ' = """\n' + _toml_multiline(body) + '"""')
+    return "\n".join(lines) + "\n"
+
+
+def _toml_ordered(ordered: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """把 name / description 提到最前，其余保持既有顺序（TOML 惯例）。"""
+    head = [(name, value) for name, value in ordered if name in REQUIRED_FIELDS]
+    tail = [(name, value) for name, value in ordered if name not in REQUIRED_FIELDS]
+    return head + tail
+
+
+def _toml_key(name: str) -> str:
+    """输出 TOML 键：裸键可用时用裸键，否则用带引号的字符串键。"""
+    if BARE_KEY_PATTERN.match(name):
+        return name
+    return _toml_string(name)
+
+
+def _toml_value(value: Any) -> str:
+    """把 Python 值序列化为 TOML 值。
+
+    Args:
+        value: 待序列化的值。
+
+    Returns:
+        TOML 值文本。
+
+    Raises:
+        Blocked: 取值类型无法序列化（如 None、嵌套自定义对象）。
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return _toml_string(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        items = ", ".join(
+            _toml_key(str(key)) + " = " + _toml_value(item)
+            for key, item in value.items()
+        )
+        return "{" + items + "}"
+    raise Blocked("assemble_unsupported_value: " + type(value).__name__)
+
+
+def _toml_string(text: str) -> str:
+    """把单行文本输出为 TOML 基本字符串（转义引号、反斜杠与控制字符）。"""
+    return '"' + _escape_toml(text, allow_newline=False) + '"'
+
+
+def _toml_multiline(text: str) -> str:
+    """把正文输出为 TOML 多行基本字符串的正文部分（保留换行与制表符）。"""
+    return _escape_toml(text, allow_newline=True)
+
+
+def _escape_toml(text: str, allow_newline: bool) -> str:
+    """转义文本中的反斜杠、引号与不允许裸出现的控制字符。
+
+    Args:
+        text: 原始文本。
+        allow_newline: 是否允许换行与制表符原样保留（多行字符串为真）。
+
+    Returns:
+        可直接放进基本字符串的文本（不含首尾引号）。
+    """
+    escaped = "".join(ESCAPED_CHARS.get(char, char) for char in text)
+    result: list[str] = []
+    for char in escaped:
+        if allow_newline and char in ALLOWED_CONTROL_CHARS:
+            result.append(char)
+            continue
+        if ord(char) < 0x20 or ord(char) == 0x7F:
+            result.append("\\u%04X" % ord(char))
+            continue
+        result.append(char)
+    return "".join(result)
+
+
+def _toml_line(name: str, value: Any) -> str:
+    """构造一行 ``键 = 值`` 文本，键名按需加引号。"""
+    return _toml_key(name) + " = " + _toml_value(value)

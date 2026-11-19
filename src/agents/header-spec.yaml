@@ -1,0 +1,191 @@
+# 角色取值层（Role layer）：7 个 agent 的语义取值，与工具格式完全解耦。
+#
+# 分层边界（三类参数归属，不得混放）：
+#   1. 角色取值（本文件）：name / description / mode / temperature / tools / permission
+#   2. 工具格式（adapters/<tool>/manifest.yaml）：字段名、成品格式(md|toml)、能力降级
+#   3. 业务参数（项目级 schema.yaml.params）：BATCH_MAX_LOC 等运行时读取，不入本文件
+#
+# 组装规则：install 时「本文件取值 + manifest 映射 + agents/<名>.md 正文」拼成成品，
+# 降级由 manifest 的 downgrade 段执行并回报；模型一律不在此声明（各人用工具默认）。
+#
+# 取值约束：
+#   - mode 只能取 primary | subagent（语义：用户直接调 / 由上游 agent 调起）
+#   - temperature 取 0.0 ~ 1.0；数值越低越稳定，调度与审查类偏低
+#   - tools 键必须出自 tools_vocabulary；true=需要、false=显式关闭
+#   - permission.level 必须出自 permission_levels；permission.edit/bash 为路径级规则，
+#     只有 opencode 原生使用，其他工具按 manifest 的 level_map 降级
+schema: header-spec/v1
+version: 1
+
+# 语义工具键：本文件只表达「需要什么能力」，具体工具名由各 manifest 的 tools.names 映射。
+tools_vocabulary:
+  read: 读取文件、列目录、检索文件内容
+  write: 新建文件或整体覆盖文件
+  edit: 局部修改已有文件
+  bash: 执行本机命令（构建、测试、版本控制）
+  webfetch: 访问外部网络取资料
+  task: 调起子代理（仅调度型 agent 需要）
+  skill: 加载技能包（编码规范、文档处理等）
+
+# 语义权限级别：工具不支持路径级权限时按此级别降级。
+permission_levels:
+  unrestricted: 不限制文件写入范围
+  workspace_write: 可改工作区代码（编码、修复类）
+  docs_only: 只读代码，仅可写流程文档产物
+  read_only: 完全只读，不写任何文件
+
+agents:
+  # 产品角色：单 agent 跑 clarify → draft → review，产物写产品仓库 <需求>/ 下。
+  prd-flow:
+    name: prd-flow
+    description: 产品需求澄清、草稿与评审，产出 prd.md（SSOT）与 clarify/prd-review 过程件
+    mode: primary
+    temperature: 0.5
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
+      task: false
+      skill: false
+    permission:
+      level: docs_only
+      edit:
+        "*": deny
+        "**/clarify.md": allow
+        "**/prd.md": allow
+        "**/prd-review.md": allow
+        "**/prd-flow-state.json": allow
+      bash:
+        "*": allow
+
+  # 设计角色：只读调查 + 逐条确认后才写入 dev-design.md（SSOT）。
+  dev-design:
+    name: dev-design
+    description: 开发设计：只读调查、逐条确认、产出 dev-design.md（开发流程唯一 SSOT）
+    mode: primary
+    temperature: 0.5
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
+      task: false
+      skill: false
+    permission:
+      level: docs_only
+      edit:
+        "*": deny
+        "**/zmcpz-harness/**": allow
+      bash:
+        "*": allow
+
+  # 调度角色：只传参 / 决策 / 汇总，不读业务内容、不改业务代码。
+  dev-flow:
+    name: dev-flow
+    description: 全流程开发总调度：传参、决策、汇总，按阶段调起计划/编码/审查/修复子代理
+    mode: primary
+    temperature: 0.0
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: false
+      task: true
+      skill: false
+    permission:
+      level: docs_only
+      edit:
+        "*": deny
+        "**/zmcpz-harness/**": allow
+      bash:
+        "*": allow
+
+  # 计划角色：只做「设计 → 可执行任务」的翻译，不重述方案。
+  dev-plan:
+    name: dev-plan
+    description: 需求解读与任务拆解、批次分组，产出 dev-plan.md 执行计划（不重述设计方案）
+    mode: subagent
+    temperature: 0.2
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
+      task: false
+      skill: false
+    permission:
+      level: docs_only
+      edit:
+        "*": deny
+        "**/zmcpz-harness/**": allow
+      bash:
+        "*": allow
+
+  # 编码角色：按 dev-plan.md 批次实现、写测试、勾选复选框。
+  dev-code:
+    name: dev-code
+    description: 按 dev-plan.md 批次实现代码与单元测试，并勾选任务复选框
+    mode: subagent
+    temperature: 0.3
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
+      task: false
+      skill: true
+    permission:
+      level: workspace_write
+      edit:
+        "*": allow
+      bash:
+        "*": allow
+
+  # 审查角色：多维度审查 + 分级问题清单，只写 review 报告。
+  dev-code-review:
+    name: dev-code-review
+    description: 代码质量、构建测试、安全与设计一致性审查，产出 review-v{N}.md 分级问题清单
+    mode: subagent
+    temperature: 0.4
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: false
+      task: false
+      skill: true
+    permission:
+      level: docs_only
+      edit:
+        "*": ask
+        "**/zmcpz-harness/**": allow
+      bash:
+        "*": allow
+
+  # 修复角色：按审查问题清单最小修复，不改方案、不加功能。
+  dev-bugfix:
+    name: dev-bugfix
+    description: 按 review 问题清单最小修复缺陷，产出 bugfix-v{N}.md 修复报告
+    mode: subagent
+    temperature: 0.3
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
+      task: false
+      skill: true
+    permission:
+      level: workspace_write
+      edit:
+        "*": allow
+      bash:
+        "*": allow

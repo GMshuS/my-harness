@@ -1,0 +1,22 @@
+# 项目级声明样例：由 zmcpz-harness init 播种为 <项目>/zmcpz-harness/schema.yaml（入库共享）。
+# 形状由 config/schema.json 的 $defs/schemaFile 片段约束；改这里即改项目口径，不改代码。
+version: 1
+
+# 模板选择：值为「模板名@版本号」，由 zmcpz-harness init --template-prd/--template-dev 选定。
+# 未选定写 null（无 TTY 不猜），dev-design / prd-flow 读到 null 时必须先要求人选模板。
+templates:
+  prd: null
+  dev: null
+  test: null
+
+# 目录声明（相对项目根）：需求档案目录与知识库目录。
+layout:
+  requirements: requirements
+  knowledge: knowledge
+
+# 业务参数：agent 运行时经 zmcpz-harness config resolve 读取 effectiveParams，缺省值如下。
+params:
+  BATCH_MAX_LOC: 1500
+  BATCH_MAX_FILES: 20
+  BATCH_MAX_HOURS: 20
+  BATCH_MIN_LOC: 100

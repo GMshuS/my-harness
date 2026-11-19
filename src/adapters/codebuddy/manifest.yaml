@@ -1,0 +1,81 @@
+# CodeBuddy 适配清单（工具格式层）：只描述「本工具长什么样」，不含任何角色语义。
+# 字段约定见 ../README.md；新增工具只需加一份 manifest，不改 adapters.py。
+schema: adapter-manifest/v1
+tool: codebuddy
+display: CodeBuddy
+format: md
+extension: .md
+
+discovery:
+  user: ~/.codebuddy/agents
+  project: .codebuddy/agents
+
+# temperature 不在 field_map 中：本工具 frontmatter 无该字段，由 downgrade 显式省略并回报。
+field_map:
+  name: name
+  description: description
+  mode: agentMode
+  tools: tools
+  permission: permissionMode
+
+fixed:
+  enabled: true
+  enabledAutoRun: true
+
+# 一个语义能力可由多个本工具工具名承载，输出时按声明顺序展开为逗号分隔串。
+tools:
+  style: csv
+  names:
+    read:
+      - read_file
+      - list_files
+      - search_file
+      - search_content
+    write:
+      - write_to_file
+    edit:
+      - replace_in_file
+    bash:
+      - execute_command
+    webfetch:
+      - web_fetch
+      - web_search
+    task: null
+    skill:
+      - use_skill
+
+downgrade:
+  temperature:
+    strategy: omit
+    reason: CodeBuddy agent frontmatter 无 temperature 字段，省略并在报告中记录
+  mode:
+    strategy: map
+    field: agentMode
+    map:
+      primary: manual
+      subagent: agentic
+  permission:
+    strategy: map
+    field: permissionMode
+    level_map:
+      unrestricted: bypassPermissions
+      workspace_write: acceptEdits
+      docs_only: default
+      read_only: plan
+  tools:
+    strategy: csv
+    reason: CodeBuddy 用逗号分隔的工具名串声明工具
+
+capability:
+  mode: mapped
+  temperature: omit
+  permission: mapped
+  tools: mapped
+
+notes:
+  verified: false
+  sources:
+    - https://www.codebuddy.ai/docs/  # 官方 agent 字段说明，实测以本机 CodeBuddy 版本为准
+  pending:
+    - permissionMode 的取值域（default/plan/acceptEdits/bypassPermissions）需实测确认
+    - user 级发现目录 ~/.codebuddy/agents 需实测确认

@@ -1,0 +1,68 @@
+# Codex 适配清单（工具格式层）：唯一使用 TOML 的工具，正文写入 developer_instructions。
+# 字段约定见 ../README.md；TOML 三引号与反斜杠转义由 assemble.py 专项处理。
+schema: adapter-manifest/v1
+tool: codex
+display: Codex
+format: toml
+extension: .toml
+
+# TOML 专用：正文（agents/<名>.md 全文）写入该字段，值用三引号字符串包裹。
+body_field: developer_instructions
+
+discovery:
+  user: ~/.codex/agents
+  project: .codex/agents
+
+# mode 与 tools 不在 field_map 中：Codex 靠 spawn 决定主/子，工具能力由全局开关控制。
+field_map:
+  name: name
+  description: description
+  temperature: model_reasoning_effort
+  permission: sandbox_mode
+
+fixed: {}
+
+downgrade:
+  temperature:
+    strategy: band
+    field: model_reasoning_effort
+    reason: Codex 无 temperature，按推理力度档位近似
+    bands:
+      - max: 0.35
+        value: low
+      - max: 0.65
+        value: medium
+      - max: 1.0
+        value: high
+  mode:
+    strategy: omit
+    reason: Codex 子代理由 spawn 调起，agent 文件无 mode 字段
+  permission:
+    strategy: map
+    field: sandbox_mode
+    level_map:
+      unrestricted: danger-full-access
+      workspace_write: workspace-write
+      docs_only: read-only
+      read_only: read-only
+  tools:
+    strategy: omit
+    reason: 工具能力由 config.toml 的 features.* 全局开关控制，agent 级不声明
+
+# 本工具无 agent 级工具字段；语义工具能力不改写，仅记录在降级报告里。
+tools:
+  style: omit
+
+capability:
+  mode: omit
+  temperature: mapped
+  permission: mapped
+  tools: omit
+
+notes:
+  verified: false
+  sources:
+    - https://kipt.me/guides/codex-subagents
+  pending:
+    - user 级发现目录 ~/.codex/agents 与 TOML 字段名需实测确认
+    - features.* 属工具全局配置（本期不按 agent 生成），是否影响子代理工具集需实测

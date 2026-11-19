@@ -1,0 +1,84 @@
+# adapters：工具格式层
+
+本目录只描述「每个 AI 编程工具长什么样」，不含任何角色语义。角色取值在
+`agents/header-spec.yaml`，通用正文在 `agents/*.md`，业务参数在项目级 `schema.yaml.params`。
+
+```
+成品 agent 文件 = agents/<名>.md（正文） + agents/header-spec.yaml（角色取值） + adapters/<tool>/manifest.yaml（工具格式）
+```
+
+**新增工具只加一份 manifest**：`src/scripts/adapters.py` 不含 `if tool == "codex"` 式分支，
+所有字段名、格式、能力差异都由 manifest 数据驱动。实测与本目录声明不符时，改 manifest 不改代码。
+
+## 1. 四工具事实（含待实测标记）
+
+| tool | 成品格式 | 发现目录（user 级） | 主/子声明 | 推理力度 | 权限 | 工具声明 |
+|---|---|---|---|---|---|---|
+| `opencode` | Markdown | `~/.opencode/agents` | `mode: primary\|subagent` | `temperature` 原生 | 路径级 `permission` 对象 | `{工具键: true}` |
+| `codebuddy` | Markdown | `~/.codebuddy/agents` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
+| `claude-code` | Markdown | `~/.claude/agents` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
+| `codex` | **TOML** | `~/.codex/agents` | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
+
+标记为「待实测」的条目（各 manifest 的 `notes.pending`）需在真实工具上验证；
+验证结论无论正反，都只更新对应 manifest 的字段与策略，不动脚本。
+
+官方源：
+- OpenCode agents：<https://opencode.ai/docs/agents/>
+- Claude Code sub-agents：<https://code.claude.com/docs/en/sub-agents>
+- Codex subagents：<https://kipt.me/guides/codex-subagents>
+- CodeBuddy：以本机安装版本自带的 agent 字段说明为准
+
+## 2. manifest 字段契约（`schema: adapter-manifest/v1`）
+
+| 字段 | 必填 | 说明 |
+|---|:---:|---|
+| `schema` | 是 | 固定 `adapter-manifest/v1` |
+| `tool` | 是 | 工具标识，必须与本目录名一致 |
+| `display` | 是 | 人类可读名，仅用于报告 |
+| `format` | 是 | `md` 或 `toml` |
+| `extension` | 是 | 成品文件扩展名（`.md` / `.toml`） |
+| `body_field` | TOML 必填 | 正文写入的字段名，codex 为 `developer_instructions`；Markdown 不声明 |
+| `discovery` | 是 | `{user, project}`；`~` 需展开为用户主目录，本期只写 `user`，`project` 仅登记 |
+| `field_map` | 是 | 语义键 → 本工具字段名；未列出的语义键必须由 `downgrade` 给出策略 |
+| `fixed` | 是 | 工具级固定字段，原样写入每个成品头部（可为空 `{}`） |
+| `tools` | 是 | `{style, names}`：`style` ∈ `booleans\|csv\|list\|omit`；`names` 映射语义工具键 → 工具名（字符串、列表或 `null`） |
+| `downgrade` | 是 | 四类字段的降级策略，必须覆盖 `temperature` / `mode` / `permission` / `tools` |
+| `capability` | 是 | 四类字段的支持等级：`native\|mapped\|omit`，供 doctor 与自检断言 |
+| `notes` | 是 | `verified`（是否已在真实工具上实测）、`sources[]`、`pending[]` |
+
+语义键（来自 `header-spec.yaml`）：`name` / `description` / `mode` / `temperature` / `tools` / `permission`。
+
+## 3. 降级策略（`downgrade.<字段>.strategy`）
+
+| strategy | 含义 | 必需参数 |
+|---|---|---|
+| `keep` | 语义值直接写入 | `field` 可选（缺省取 `field_map` 同名项） |
+| `path` | 路径级对象原样写入（只有 opencode 用） | — |
+| `booleans` | 转成 `{工具键: true}` 形式 | `tools.names` |
+| `csv` | 转成逗号分隔工具名串 | `tools.names` |
+| `map` | 取值映射表 | `field`、`map` 或 `level_map` |
+| `band` | 数值按区间落档 | `field`、`bands[{max, value}]` |
+| `omit` | 不生成该字段，并在 `downgrades[]` 中回报原因 | `reason` |
+
+`permission` 降级的取值来自 `header-spec.yaml` 的 `permission.level`
+（`unrestricted` / `workspace_write` / `docs_only` / `read_only`），映射表见各 manifest 的
+`downgrade.permission.level_map`。路径级细则（`permission.edit` / `permission.bash`）只有
+opencode 原生使用，其余工具忽略细则、只取级别。
+
+## 4. 组装与写盘约定（供 `scripts/assemble.py` 与 `scripts/install.py` 遵循）
+
+1. Markdown：`---\n<frontmatter>\n---\n\n<正文>`；frontmatter 字段顺序按 `field_map` 声明顺序，
+   再追加 `fixed`，保证同一输入多次安装产出字节一致（否则 update 会误判冲突）。
+2. TOML：`name` / `description` 平铺，正文写入 `body_field`，用三引号包裹并转义
+   `"""`、反斜杠与控制字符。
+3. 落盘路径：`<discovery.user 展开后>/<agent 名><extension>`；同名文件是否受管理由归属清单判定，
+   不在清单内即视为用户文件，不覆盖。
+4. 模型字段一律不生成（各人用工具默认）。
+
+## 5. 待验证项汇总
+
+- 各工具 user 级 `agents` 目录的确切路径与创建行为（四份 manifest 的 `notes.pending`）。
+- `codebuddy` 的 `permissionMode` 取值域；`claude-code` 是否存在 `effort` 字段。
+- `codex` 的 TOML 字段名（`developer_instructions` / `model_reasoning_effort` / `sandbox_mode`）与
+  `features.*` 全局开关对子代理工具集的实际影响。
+- 降级后的实际效果（温度档位、权限级别是否被工具采纳）。

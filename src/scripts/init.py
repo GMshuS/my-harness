@@ -1,0 +1,440 @@
+"""项目初始化：检测基地、建骨架、播种四配置、列模板候选并写入模板选择。
+
+调用：``harness.py`` 的 ``init`` 子命令分派。
+输入：``--workspace``（项目根）、``--package``（发布包根，提供 config 样例与模板库）、
+      ``--template-dev`` / ``--template-prd``（模板名或 ``名称@版本``）、``--force``、``--dry-run``。
+输出：初始化摘要（基座、项目目录、配置播种清单、模板候选、最终选择、备份、是否幂等）。
+
+流程（对应 design「init」与 plan 功能 F）：
+    1. 检测基地已装：``<基地>/VERSION`` 与 ``<基地>/scripts/harness.py`` 必须存在，否则阻断；
+    2. 建骨架目录 ``<工作区>/zmcpz-harness/``；
+    3. 从发布包 ``config/*.example.yaml`` 与 ``config/schema.json`` 播种四配置，
+       已存在不覆盖，``--force`` 才覆盖并先备份；
+    4. 扫 ``templates/<kind>/*.md`` 的 frontmatter 列候选；未显式选定的类别在
+       非 dry-run 下以 DecisionRequired（退出码 3）要求人工决定，dry-run 只列候选；
+    5. 把模板选择以 ``名称@版本`` 写入 ``schema.yaml.templates``；
+    6. 可重入：四配置齐备且模板已定时再次执行返回 ``unchanged=True``，不改动文件。
+
+只读边界：本命令只写项目骨架与一个 init 备份目录；不写业务资料、不拉产品 PRD、
+不联网、不修改已存在的需求档案目录。模板元信息用 PyYAML 解析（不经 jsonschema），
+因此不受 ``_vendor/rpds`` 的 ABI 约束。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+import installation
+from common import Blocked, DecisionRequired, save, sha
+
+# 与 configuration.PROJECT_DIR_NAME 保持一致：此处独立定义，避免导入 configuration
+# （其依赖 jsonschema，受 _vendor/rpds 的 ABI 约束），测试守护两处取值相同。
+PROJECT_DIR_NAME = "zmcpz-harness"
+CONFIG_DIR_NAME = "config"
+TEMPLATES_DIR_NAME = "templates"
+
+SCHEMA_SOURCE = "schema.example.yaml"
+CONFIG_SOURCE = "config.example.yaml"
+LOCAL_SOURCE = "config.local.example.yaml"
+SCHEMA_JSON_SOURCE = "schema.json"
+
+SCHEMA_TARGET = "schema.yaml"
+CONFIG_TARGET = "config.yaml"
+LOCAL_TARGET = "config.local.yaml"
+SCHEMA_JSON_TARGET = "schema.json"
+
+TEMPLATE_KINDS = ("prd", "dev", "test")
+SELECTABLE_KINDS = ("prd", "dev")
+CANDIDATE_FIELDS = ("name", "version", "applicable", "summary", "schema")
+TEMPLATE_FRONTMATTER = re.compile(
+    r"\A---[ \t]*\r?\n(?P<body>.*?)\r?\n---(?:[ \t]*\r?\n|\Z)", re.DOTALL
+)
+TEMPLATE_VALUE = re.compile(
+    r"(?m)^(?P<indent>[ \t]*)(?P<key>prd|dev|test):[ \t]*null[ \t]*$"
+)
+INIT_BACKUP_PREFIX = "init-"
+
+
+@dataclass(frozen=True)
+class InitRequest:
+    """init 的入参。
+
+    Attributes:
+        workspace: 项目工作区根目录（骨架建在其下的 ``zmcpz-harness/``）。
+        package: 发布包根目录，提供 ``config/`` 样例与 ``templates/`` 模板库。
+        template_dev: 开发模板名或 ``名称@版本``；为空表示尚未选定。
+        template_prd: PRD 模板名或 ``名称@版本``；为空表示尚未选定。
+        force: 覆盖已存在的配置（覆盖前先备份）。
+        dry_run: 只输出计划与候选，不写任何文件。
+    """
+
+    workspace: Path
+    package: Path
+    template_dev: str | None = None
+    template_prd: str | None = None
+    force: bool = False
+    dry_run: bool = False
+
+
+def init(request: InitRequest) -> dict[str, Any]:
+    """执行项目初始化：检测基地 → 建骨架 → 播种配置 → 选模板 → 写模板选择。
+
+    Args:
+        request: 初始化入参（见 ``InitRequest``）。
+
+    Returns:
+        初始化摘要字典，含 ``base`` / ``workspace`` / ``project`` / ``dryRun`` /
+        ``unchanged`` / ``backup`` / ``configs`` / ``candidates`` / ``selected``。
+
+    Raises:
+        Blocked: 基地未安装、配置样例缺失、模板名未知或有歧义、模板元信息非法。
+        DecisionRequired: 非 dry-run 下有类别未选定模板（携带候选清单）。
+        OSError: 建目录或写文件失败。
+    """
+    workspace = Path(request.workspace).resolve()
+    package = Path(request.package).resolve()
+    base = installation.base_dir()
+    _require_installed(base)
+
+    sources = _config_sources(package)
+    candidates = _template_candidates(package)
+    project = workspace / PROJECT_DIR_NAME
+    config_plan = _config_plan(project, sources, request.force)
+    schema_is_fresh = not (project / SCHEMA_TARGET).is_file() or request.force
+
+    selected = _select_templates(candidates, request)
+    if schema_is_fresh:
+        missing = [kind for kind in SELECTABLE_KINDS if selected.get(kind) is None]
+        if missing and not request.dry_run:
+            raise DecisionRequired(
+                "template_selection_required: " + ",".join(missing),
+                data={
+                    "candidates": candidates,
+                    "missing": missing,
+                    "project": str(project),
+                },
+            )
+
+    summary: dict[str, Any] = {
+        "base": str(base),
+        "workspace": str(workspace),
+        "project": str(project),
+        "dryRun": request.dry_run,
+        "unchanged": _is_unchanged(config_plan, schema_is_fresh, selected),
+        "backup": None,
+        "configs": [
+            {"name": item["name"], "action": item["action"], "path": item["path"]}
+            for item in config_plan
+        ],
+        "candidates": candidates,
+        "selected": selected,
+    }
+    if request.dry_run or summary["unchanged"]:
+        return summary
+
+    backup = _backup_overwritten(base, project, config_plan)
+    _write_configs(project, config_plan, selected, schema_is_fresh)
+    summary["backup"] = backup
+    return summary
+
+
+def _require_installed(base: Path) -> None:
+    """确认基地已安装（VERSION 与实现入口齐全）。
+
+    Args:
+        base: 用户级基地目录。
+
+    Raises:
+        Blocked: 基地缺少 VERSION 或 ``scripts/harness.py``。
+    """
+    if not (base / installation.VERSION_NAME).is_file():
+        raise Blocked("installation_required: " + str(base))
+    harness = base / installation.SCRIPTS_DIR_NAME / installation.HARNESS_MODULE
+    if not harness.is_file():
+        raise Blocked("installation_required: " + str(base))
+
+
+def _config_sources(package: Path) -> dict[str, bytes]:
+    """读取发布包内四份配置的样例字节。
+
+    Args:
+        package: 发布包根目录。
+
+    Returns:
+        ``{目标文件名: 样例字节}``，顺序为 schema.yaml / config.yaml /
+        config.local.yaml / schema.json。
+
+    Raises:
+        Blocked: 任一配置样例缺失。
+        OSError: 样例不可读。
+    """
+    mapping = (
+        (SCHEMA_SOURCE, SCHEMA_TARGET),
+        (CONFIG_SOURCE, CONFIG_TARGET),
+        (LOCAL_SOURCE, LOCAL_TARGET),
+        (SCHEMA_JSON_SOURCE, SCHEMA_JSON_TARGET),
+    )
+    result: dict[str, bytes] = {}
+    for source, target in mapping:
+        path = package / CONFIG_DIR_NAME / source
+        if not path.is_file():
+            raise Blocked("missing_config_template: " + source)
+        result[target] = path.read_bytes()
+    return result
+
+
+def _config_plan(
+    project: Path, sources: dict[str, bytes], force: bool
+) -> list[dict[str, Any]]:
+    """计算四配置播种计划（只读比对，不落盘）。
+
+    Args:
+        project: 项目骨架目录。
+        sources: ``{目标文件名: 样例字节}``。
+        force: 是否覆盖已存在的配置。
+
+    Returns:
+        ``[{name, path, data, action, sha}]``；
+        ``action`` 为 ``create`` / ``overwrite`` / ``keep``。
+    """
+    plan: list[dict[str, Any]] = []
+    for name in (SCHEMA_TARGET, CONFIG_TARGET, LOCAL_TARGET, SCHEMA_JSON_TARGET):
+        data = sources[name]
+        target = project / name
+        if not target.exists():
+            action = "create"
+        elif force:
+            action = "overwrite"
+        else:
+            action = "keep"
+        plan.append(
+            {
+                "name": name,
+                "path": str(target),
+                "data": data,
+                "action": action,
+                "sha": sha(data),
+            }
+        )
+    return plan
+
+
+def _template_candidates(package: Path) -> dict[str, list[dict[str, str]]]:
+    """扫描模板库，列出每个类别的候选元信息。
+
+    Args:
+        package: 发布包根目录。
+
+    Returns:
+        ``{类别: [{name, version, applicable, summary, schema, path}]}``；
+        ``path`` 为模板文件绝对路径，供人核对；无模板的类别返回空列表。
+
+    Raises:
+        Blocked: 模板 frontmatter 无法解析或缺必填字段。
+        OSError: 模板文件不可读。
+    """
+    result: dict[str, list[dict[str, str]]] = {}
+    for kind in TEMPLATE_KINDS:
+        directory = package / TEMPLATES_DIR_NAME / kind
+        items: list[dict[str, str]] = []
+        if directory.is_dir():
+            for path in sorted(directory.glob("*.md")):
+                if path.is_symlink():
+                    raise Blocked("template_symlink: " + str(path))
+                items.append(_read_candidate(path))
+        result[kind] = items
+    return result
+
+
+def _read_candidate(path: Path) -> dict[str, str]:
+    """解析单个模板的 frontmatter 元信息。
+
+    Args:
+        path: 模板 Markdown 文件路径。
+
+    Returns:
+        含 ``CANDIDATE_FIELDS`` 五字段与模板绝对路径的字典。
+
+    Raises:
+        Blocked: frontmatter 缺失、非法 YAML 或缺必填字段。
+        OSError: 文件不可读。
+    """
+    text = path.read_text(encoding="utf-8-sig")
+    match = TEMPLATE_FRONTMATTER.match(text)
+    if match is None:
+        raise Blocked("template_missing_frontmatter: " + str(path))
+    try:
+        meta = yaml.safe_load(match.group("body"))
+    except yaml.YAMLError as error:
+        raise Blocked("template_invalid_frontmatter: " + str(path)) from error
+    if not isinstance(meta, dict):
+        raise Blocked("template_invalid_frontmatter: " + str(path))
+    missing = [field for field in CANDIDATE_FIELDS if not meta.get(field)]
+    if missing:
+        raise Blocked("template_missing_field: " + ",".join(missing) + ": " + str(path))
+    candidate = {field: str(meta[field]) for field in CANDIDATE_FIELDS}
+    candidate["path"] = str(path)
+    return candidate
+
+
+def _select_templates(
+    candidates: dict[str, list[dict[str, str]]], request: InitRequest
+) -> dict[str, str | None]:
+    """把命令行给定的模板名解析为 ``名称@版本``，并校验其属于候选。
+
+    Args:
+        candidates: ``_template_candidates`` 的返回结构。
+        request: 初始化入参（提供两个模板选择字段）。
+
+    Returns:
+        ``{类别: 名称@版本 或 None}``；``test`` 类别恒为 None（本期无模板）。
+
+    Raises:
+        Blocked: 模板名未知或同时匹配到多个候选。
+    """
+    given = {"prd": request.template_prd, "dev": request.template_dev}
+    selected: dict[str, str | None] = {}
+    for kind in SELECTABLE_KINDS:
+        requested = given[kind]
+        if requested is None:
+            selected[kind] = None
+            continue
+        selected[kind] = _match_candidate(kind, requested.strip(), candidates[kind])
+    selected["test"] = None
+    return selected
+
+
+def _match_candidate(kind: str, requested: str, items: list[dict[str, str]]) -> str:
+    """把用户输入的模板名匹配到唯一候选，返回 ``名称@版本``。
+
+    Args:
+        kind: 模板类别（用于错误信息）。
+        requested: 用户输入（``名称`` 或 ``名称@版本``）。
+        items: 该类别的候选列表。
+
+    Returns:
+        候选取值 ``名称@版本``。
+
+    Raises:
+        Blocked: 无匹配候选或多个候选匹配。
+    """
+    matches = []
+    for item in items:
+        full = item["name"] + "@" + item["version"]
+        if requested in (item["name"], full):
+            matches.append(full)
+    matches = list(dict.fromkeys(matches))
+    if not matches:
+        raise Blocked("unknown_template: " + kind + ":" + requested)
+    if len(matches) > 1:
+        raise Blocked("ambiguous_template: " + kind + ":" + requested)
+    return matches[0]
+
+
+def _is_unchanged(
+    config_plan: list[dict[str, Any]],
+    schema_is_fresh: bool,
+    selected: dict[str, str | None],
+) -> bool:
+    """判断本次初始化是否会改变磁盘状态（幂等判定）。
+
+    Args:
+        config_plan: 配置播种计划。
+        schema_is_fresh: schema.yaml 是否由本次新建或强制覆盖。
+        selected: 模板选择结果。
+
+    Returns:
+        真表示所有配置已存在且内容一致、无需写模板选择。
+    """
+    if any(item["action"] != "keep" for item in config_plan):
+        return False
+    if schema_is_fresh and any(selected.get(kind) for kind in SELECTABLE_KINDS):
+        return False
+    return True
+
+
+def _backup_overwritten(
+    base: Path, project: Path, config_plan: list[dict[str, Any]]
+) -> str | None:
+    """把即将被覆盖的配置原样备份到基地 backups 下。
+
+    Args:
+        base: 用户级基地目录。
+        project: 项目骨架目录。
+        config_plan: 配置播种计划。
+
+    Returns:
+        备份目录文本；无文件需要覆盖时为 None。
+
+    Raises:
+        OSError: 备份写入失败。
+    """
+    overwritten = [item for item in config_plan if item["action"] == "overwrite"]
+    if not overwritten:
+        return None
+    backup = base / installation.BACKUPS_DIR_NAME / (
+        INIT_BACKUP_PREFIX + str(time.time_ns())
+    )
+    for item in overwritten:
+        source = project / item["name"]
+        if source.is_file():
+            save(backup / item["name"], source.read_bytes())
+    return str(backup)
+
+
+def _write_configs(
+    project: Path,
+    config_plan: list[dict[str, Any]],
+    selected: dict[str, str | None],
+    schema_is_fresh: bool,
+) -> None:
+    """写项目骨架与需播种的配置，并把模板选择写入 schema.yaml。
+
+    Args:
+        project: 项目骨架目录。
+        config_plan: 配置播种计划。
+        selected: 模板选择结果。
+        schema_is_fresh: schema.yaml 是否由本次新建或强制覆盖。
+
+    Raises:
+        OSError: 建目录或写文件失败。
+    """
+    project.mkdir(parents=True, exist_ok=True)
+    for item in config_plan:
+        if item["action"] == "keep":
+            continue
+        data = item["data"]
+        if item["name"] == SCHEMA_TARGET and schema_is_fresh:
+            data = _inject_templates(data, selected)
+        save(Path(item["path"]), data)
+
+
+def _inject_templates(data: bytes, selected: dict[str, str | None]) -> bytes:
+    """把模板选择写进 schema.yaml 的 ``templates`` 段（保留样例其余内容）。
+
+    Args:
+        data: schema 样例的原始字节（UTF-8）。
+        selected: ``{类别: 名称@版本 或 None}``。
+
+    Returns:
+        替换 ``templates`` 三个键后的字节；某类别未选定时写 ``null``。
+
+    Notes:
+        只替换 ``prd`` / ``dev`` / ``test`` 后面紧跟 ``null`` 的行，避免误伤
+        schema.json 等其它内容；值用双引号包裹，保证 ``名称@版本`` 是合法 YAML 标量。
+    """
+    text = data.decode("utf-8")
+
+    def replace(match: re.Match[str]) -> str:
+        key = match.group("key")
+        value = selected.get(key)
+        rendered = "null" if value is None else '"' + value + '"'
+        return match.group("indent") + key + ": " + rendered
+
+    return TEMPLATE_VALUE.sub(replace, text).encode("utf-8")

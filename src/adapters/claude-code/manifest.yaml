@@ -1,0 +1,76 @@
+# Claude Code 适配清单（工具格式层）：只描述「本工具长什么样」，不含任何角色语义。
+# 字段约定见 ../README.md。本工具无 mode / permission 字段，两者按降级省略。
+schema: adapter-manifest/v1
+tool: claude-code
+display: Claude Code
+format: md
+extension: .md
+
+discovery:
+  user: ~/.claude/agents
+  project: .claude/agents
+
+# mode 与 permission 不在 field_map 中：本工具子代理无对应字段，由 downgrade 省略并回报。
+field_map:
+  name: name
+  description: description
+  tools: tools
+  temperature: effort
+
+fixed: {}
+
+tools:
+  style: csv
+  names:
+    read:
+      - Read
+      - Grep
+      - Glob
+    write:
+      - Write
+    edit:
+      - Edit
+    bash:
+      - Bash
+    webfetch:
+      - WebFetch
+    task:
+      - Task
+    skill:
+      - Skill
+
+downgrade:
+  temperature:
+    strategy: band
+    field: effort
+    reason: Claude Code 无 temperature，按推理力度档位近似
+    bands:
+      - max: 0.35
+        value: low
+      - max: 0.65
+        value: medium
+      - max: 1.0
+        value: high
+  mode:
+    strategy: omit
+    reason: Claude Code 子代理无 mode 字段，主/子由调用方式决定
+  permission:
+    strategy: omit
+    reason: 子代理权限继承主会话，agent 文件不声明
+  tools:
+    strategy: csv
+    reason: Claude Code 用逗号分隔的工具名串声明工具
+
+capability:
+  mode: omit
+  temperature: mapped
+  permission: omit
+  tools: mapped
+
+notes:
+  verified: false
+  sources:
+    - https://code.claude.com/docs/en/sub-agents
+  pending:
+    - effort 字段名与 low/medium/high 取值域需实测确认（若实测无此字段，改本文件的 strategy 为 omit）
+    - user 级发现目录 ~/.claude/agents 需实测确认

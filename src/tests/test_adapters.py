@@ -1,0 +1,264 @@
+"""adapter 映射用例：四工具的角色取值映射、能力降级回报与发现目录解析。
+
+用例只用发布包自带的四份 manifest 与 header-spec（真实数据驱动），
+断言降级结论，不复制 manifest 内容，避免数据与用例双维护。
+"""
+
+from __future__ import annotations
+
+import copy
+import unittest
+from pathlib import Path
+from typing import Any
+
+import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+
+import adapters
+from common import Blocked
+
+TOOLS = ("opencode", "codebuddy", "claude-code", "codex")
+
+
+class AdapterMappingTests(unittest.TestCase):
+    """map_role：语义取值 → 工具字段值。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+        cls.manifests = {tool: adapters.load_manifest(tool) for tool in TOOLS}
+
+    def map(self, tool: str, agent: str) -> dict[str, Any]:
+        """用指定工具的 manifest 映射指定 agent 的角色取值。
+
+        Args:
+            tool: 工具名。
+            agent: agent 名。
+
+        Returns:
+            ``{"fields": ..., "downgrades": ...}``。
+        """
+        return adapters.resolve_header(self.manifests[tool], self.header_spec, agent)
+
+    def test_codebuddy_omits_temperature_and_reports_downgrade(self) -> None:
+        result = self.map("codebuddy", "dev-code")
+
+        self.assertNotIn("temperature", result["fields"], "CodeBuddy 无温度字段，不得写入")
+        self.assertNotIn("effort", result["fields"], "CodeBuddy 不用 effort 承载温度")
+        omitted = [
+            item for item in result["downgrades"] if item["field"] == "temperature"
+        ]
+        self.assertEqual(len(omitted), 1, "省略 temperature 必须回报一条降级记录")
+        self.assertIsNone(omitted[0]["to"], "省略后的取值记为 None")
+        self.assertTrue(omitted[0]["reason"], "省略必须写明原因")
+
+    def test_opencode_uses_native_fields_and_path_permission(self) -> None:
+        result = self.map("opencode", "dev-code")
+        fields = result["fields"]
+
+        self.assertEqual(fields["name"], "dev-code")
+        self.assertEqual(fields["mode"], "subagent", "OpenCode 原生 mode 必须原样保留")
+        self.assertEqual(fields["temperature"], 0.3, "OpenCode 原生 temperature 不降级")
+        self.assertEqual(
+            set(fields["permission"]),
+            {"edit", "bash"},
+            "路径级权限只写 edit / bash 两组规则",
+        )
+        self.assertEqual(fields["permission"]["edit"], {"*": "allow"})
+        self.assertFalse(fields["tools"]["task"], "显式关闭的语义工具需写成 false")
+        self.assertNotIn(
+            "skill", fields["tools"], "本工具无对应工具名时不得写入伪字段"
+        )
+        self.assertEqual(
+            [item["field"] for item in result["downgrades"]],
+            ["tools.skill"],
+            "仅 skill 能力无对应工具名需回报降级",
+        )
+
+    def test_claude_code_maps_temperature_band_to_effort(self) -> None:
+        low = self.map("claude-code", "dev-code")["fields"]
+        medium = self.map("claude-code", "dev-code-review")["fields"]
+
+        self.assertEqual(low["effort"], "low", "0.3 应落在 low 档")
+        self.assertEqual(medium["effort"], "medium", "0.4 应落在 medium 档")
+        self.assertNotIn("mode", low, "Claude Code 子代理无 mode 字段")
+        self.assertNotIn("permission", low, "Claude Code 权限继承主会话，不写 agent 级权限")
+        self.assertIn("Skill", low["tools"], "启用的语义工具需展开为本工具工具名")
+        self.assertNotIn("Task", low["tools"], "未启用的语义工具不得出现")
+
+    def test_codex_maps_permission_and_temperature_but_omits_tools(self) -> None:
+        result = self.map("codex", "dev-bugfix")
+        fields = result["fields"]
+
+        self.assertEqual(fields["model_reasoning_effort"], "low")
+        self.assertEqual(fields["sandbox_mode"], "workspace-write")
+        self.assertNotIn("tools", fields, "Codex 工具能力由 features.* 全局开关控制")
+        self.assertNotIn("mode", fields, "Codex 子代理由 spawn 调起")
+        omitted = [item for item in result["downgrades"] if item["field"] == "tools"]
+        self.assertEqual(len(omitted), 1, "省略 tools 必须回报一条降级记录")
+
+    def test_only_changed_values_are_reported(self) -> None:
+        result = self.map("opencode", "dev-code")
+        reported = {item["field"] for item in result["downgrades"]}
+
+        self.assertNotIn("mode", reported, "主/子语义与原值一致，不算降级")
+        self.assertNotIn("temperature", reported, "原生支持，不算降级")
+        self.assertNotIn("permission", reported, "路径级原生保留，不算降级")
+
+    def test_field_order_follows_semantic_fields(self) -> None:
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                manifest = self.manifests[tool]
+                expected = [
+                    manifest["field_map"][field]
+                    for field in adapters.SEMANTIC_FIELDS
+                    if field in manifest["field_map"]
+                    and manifest["downgrade"].get(field, {}).get("strategy") != "omit"
+                ]
+                fields = self.map(tool, "dev-plan")["fields"]
+                self.assertEqual(
+                    list(fields),
+                    expected,
+                    "字段顺序必须与语义顺序一致，保证 frontmatter 哈希稳定",
+                )
+
+    def test_fixed_fields_are_not_part_of_role_mapping(self) -> None:
+        fields = self.map("codebuddy", "dev-plan")["fields"]
+        self.assertNotIn("enabled", fields, "工具级固定项由组装层从 fixed 段补齐")
+        self.assertTrue(self.manifests["codebuddy"]["fixed"]["enabled"])
+
+    def test_every_tool_maps_every_declared_agent(self) -> None:
+        for tool in TOOLS:
+            for agent in adapters.declared_agents(self.header_spec):
+                with self.subTest(tool=tool, agent=agent):
+                    result = self.map(tool, agent)
+                    self.assertIn("name", result["fields"], "name 是所有工具的必填字段")
+                    self.assertIn("description", result["fields"])
+                    for item in result["downgrades"]:
+                        self.assertTrue(item["reason"], "每条降级都必须带原因")
+
+    def test_role_missing_semantic_field_blocks(self) -> None:
+        role = copy.deepcopy(
+            adapters.role_of(self.header_spec, "dev-code")
+        )
+        role.pop("temperature")
+
+        with self.assertRaises(Blocked) as context:
+            adapters.map_role(self.manifests["opencode"], role)
+        self.assertIn("adapter_missing_field", str(context.exception))
+
+    def test_unknown_mode_value_blocks(self) -> None:
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-code"))
+        role["mode"] = "primary-like"
+
+        with self.assertRaises(Blocked) as context:
+            adapters.map_role(self.manifests["codebuddy"], role)
+        self.assertIn("adapter_missing_field", str(context.exception))
+
+    def test_unknown_permission_level_blocks(self) -> None:
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-code"))
+        role["permission"] = {"level": "all", "edit": {}, "bash": {}}
+
+        with self.assertRaises(Blocked) as context:
+            adapters.map_role(self.manifests["codex"], role)
+        self.assertIn("adapter_missing_field", str(context.exception))
+
+    def test_unknown_agent_blocks(self) -> None:
+        with self.assertRaises(Blocked) as context:
+            adapters.resolve_header(
+                self.manifests["opencode"], self.header_spec, "dev-test"
+            )
+        self.assertIn("header_spec_missing_agent", str(context.exception))
+
+
+class ManifestLoadingTests(unittest.TestCase):
+    """load_manifest / validate_manifest：数据层错误的定位能力。"""
+
+    def test_available_tools_lists_four_adapters(self) -> None:
+        self.assertEqual(adapters.available_tools(), sorted(TOOLS))
+
+    def test_missing_manifest_blocks(self) -> None:
+        with self.assertRaises(Blocked) as context:
+            adapters.load_manifest("absent")
+        self.assertIn("adapter_missing_manifest", str(context.exception))
+
+    def test_tool_name_with_path_separator_blocks(self) -> None:
+        for name in ("../opencode", "..\\opencode", ""):
+            with self.subTest(name=name):
+                with self.assertRaises(Blocked) as context:
+                    adapters.load_manifest(name)
+                self.assertIn("invalid_tool_name", str(context.exception))
+
+    def test_extension_must_match_format(self) -> None:
+        manifest = adapters.load_manifest("opencode")
+        manifest["extension"] = ".toml"
+        with self.assertRaises(Blocked) as context:
+            adapters.validate_manifest(manifest)
+        self.assertIn("extension", str(context.exception))
+
+    def test_unknown_strategy_blocks(self) -> None:
+        manifest = adapters.load_manifest("codebuddy")
+        manifest["downgrade"]["temperature"] = {"strategy": "guess"}
+        with self.assertRaises(Blocked) as context:
+            adapters.validate_manifest(manifest)
+        self.assertIn("adapter_unknown_strategy", str(context.exception))
+
+    def test_omitted_field_requires_reason(self) -> None:
+        manifest = adapters.load_manifest("codex")
+        manifest["downgrade"]["tools"] = {"strategy": "omit"}
+        with self.assertRaises(Blocked) as context:
+            adapters.validate_manifest(manifest)
+        self.assertIn("reason", str(context.exception))
+
+    def test_missing_required_key_blocks(self) -> None:
+        manifest = adapters.load_manifest("claude-code")
+        manifest.pop("capability")
+        with self.assertRaises(Blocked) as context:
+            adapters.validate_manifest(manifest)
+        self.assertIn("adapter_missing_field", str(context.exception))
+
+    def test_toml_manifest_requires_body_field(self) -> None:
+        manifest = adapters.load_manifest("codex")
+        manifest.pop("body_field")
+        with self.assertRaises(Blocked) as context:
+            adapters.validate_manifest(manifest)
+        self.assertIn("body_field", str(context.exception))
+
+    def test_header_spec_schema_is_checked(self) -> None:
+        with self.assertRaises(Blocked) as context:
+            adapters.load_header_spec(
+                adapters.ADAPTERS_DIR / "opencode" / "manifest.yaml"
+            )
+        self.assertIn("invalid_header_spec", str(context.exception))
+
+
+class DiscoveryTests(unittest.TestCase):
+    """discovery_dir：发现目录解析（~ 展开与注入，绝不落到真实主目录）。"""
+
+    def setUp(self) -> None:
+        self.manifest = adapters.load_manifest("opencode")
+
+    def test_user_discovery_expands_home(self) -> None:
+        home = Path("C:/Users/harness-test")
+
+        result = adapters.discovery_dir(self.manifest, "user", home=home)
+
+        self.assertEqual(result, home / ".opencode" / "agents")
+        self.assertTrue(str(result).startswith(str(home)), "必须落在注入的主目录内")
+
+    def test_project_discovery_is_relative(self) -> None:
+        self.assertEqual(
+            adapters.discovery_dir(self.manifest, "project").as_posix(),
+            ".opencode/agents",
+            "project 级本期只登记，返回相对路径",
+        )
+
+    def test_undeclared_level_blocks(self) -> None:
+        manifest = copy.deepcopy(self.manifest)
+        manifest["discovery"].pop("project")
+        with self.assertRaises(Blocked) as context:
+            adapters.discovery_dir(manifest, "project")
+        self.assertIn("discovery.project", str(context.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

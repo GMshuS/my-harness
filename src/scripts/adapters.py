@@ -1,0 +1,537 @@
+"""adapter 语义映射与能力降级：把角色语义取值翻成目标工具的字段值。
+
+调用：``assemble.py`` 组装成品时调用；``doctor`` 做结构自洽检查时复用同一实现。
+输入：``adapters/<tool>/manifest.yaml``（工具格式层）与 ``agents/header-spec.yaml``
+      （角色取值层）；两者都是数据文件，本模块只执行其中的声明。
+输出：``map_role(manifest, role)`` →
+      ``{"fields": {工具字段名: 字段值}, "downgrades": [{field, from, to, reason}]}``。
+
+数据化原则：本模块不含任何 ``if tool == "..."`` 式分支——工具差异全部写在 manifest 的
+``field_map`` / ``tools`` / ``downgrade`` 段；新增工具只需加一份 manifest。
+降级原则：命中 ``downgrade`` 策略后不静默丢弃，取值发生变化一律进 ``downgrades[]``
+回报，供 install 报告与 doctor 解释；同值映射不算降级。
+
+副作用：只读，不写任何文件，不联网。
+依赖：PyYAML 由 ``scripts/_vendor`` 离线提供，导入路径由入口注入。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+from common import Blocked
+
+SRC_DIR = Path(__file__).resolve().parent.parent
+ADAPTERS_DIR = SRC_DIR / "adapters"
+HEADER_SPEC_PATH = SRC_DIR / "agents" / "header-spec.yaml"
+
+MANIFEST_SCHEMA = "adapter-manifest/v1"
+HEADER_SPEC_SCHEMA = "header-spec/v1"
+MANIFEST_NAME = "manifest.yaml"
+
+FORMAT_EXTENSIONS: dict[str, str] = {"md": ".md", "toml": ".toml"}
+SEMANTIC_FIELDS = ("name", "description", "mode", "temperature", "tools", "permission")
+REQUIRED_FIELD_MAP = ("name", "description")
+DISCOVERY_LEVELS = ("user", "project")
+PATH_SEPARATORS = ("/", "\\", "..")
+
+MANIFEST_KEYS = (
+    "schema",
+    "tool",
+    "format",
+    "extension",
+    "discovery",
+    "field_map",
+    "fixed",
+    "tools",
+    "downgrade",
+    "capability",
+)
+
+# 每个语义字段允许的降级策略；策略名即 manifest 里 strategy 的取值域。
+ALLOWED_STRATEGIES: dict[str, frozenset[str]] = {
+    "mode": frozenset({"keep", "map", "omit"}),
+    "temperature": frozenset({"keep", "band", "omit"}),
+    "permission": frozenset({"keep", "path", "map", "omit"}),
+    "tools": frozenset({"keep", "booleans", "csv", "list", "omit"}),
+}
+
+REASON_NO_TOOL_NAME = "本工具无对应工具名（manifest tools.names 为 null）"
+NO_TOOL_NAME_POLICY: dict[str, Any] = {"reason": REASON_NO_TOOL_NAME}
+_HOME_PREFIXES = ("~/", "~\\")
+_OMITTED = object()
+
+Conversion = tuple[Any, list[dict[str, Any]]]
+Converter = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], Conversion]
+
+
+def available_tools(root: Path | str | None = None) -> list[str]:
+    """列出可用的工具名。
+
+    Args:
+        root: adapter 数据目录；为空时取发布包 ``adapters/``。
+
+    Returns:
+        含 ``manifest.yaml`` 的工具目录名，按名称升序。
+    """
+    base = Path(root) if root is not None else ADAPTERS_DIR
+    return sorted(path.parent.name for path in base.glob("*/" + MANIFEST_NAME))
+
+
+def manifest_path(tool: str, root: Path | str | None = None) -> Path:
+    """返回指定工具的 manifest 路径。
+
+    Args:
+        tool: 工具名（必须与 ``adapters/`` 下的目录名一致）。
+        root: adapter 数据目录；为空时取发布包 ``adapters/``。
+
+    Returns:
+        manifest 文件路径。
+
+    Raises:
+        Blocked: 工具名含路径分隔符，或 manifest 不存在。
+    """
+    if not tool or any(separator in tool for separator in PATH_SEPARATORS):
+        raise Blocked("invalid_tool_name: " + str(tool))
+    base = Path(root) if root is not None else ADAPTERS_DIR
+    path = base / tool / MANIFEST_NAME
+    if not path.is_file():
+        raise Blocked("adapter_missing_manifest: " + str(path))
+    return path
+
+
+def load_manifest(tool: str, root: Path | str | None = None) -> dict[str, Any]:
+    """读取并校验指定工具的 manifest。
+
+    Args:
+        tool: 工具名。
+        root: adapter 数据目录；为空时取发布包 ``adapters/``。
+
+    Returns:
+        已校验的 manifest 字典。
+
+    Raises:
+        Blocked: manifest 缺失、YAML 非法或结构不自洽。
+        OSError: 文件不可读。
+    """
+    return read_manifest(manifest_path(tool, root))
+
+
+def read_manifest(path: Path | str) -> dict[str, Any]:
+    """读取任意路径的 manifest 并校验。
+
+    Args:
+        path: manifest 文件路径。
+
+    Returns:
+        已校验的 manifest 字典。
+
+    Raises:
+        Blocked: YAML 非法、非映射结构或结构不自洽。
+        OSError: 文件不可读。
+    """
+    manifest = _load_yaml(Path(path))
+    validate_manifest(manifest)
+    return manifest
+
+
+def load_header_spec(path: Path | str | None = None) -> dict[str, Any]:
+    """读取并校验角色取值层。
+
+    Args:
+        path: header-spec 路径；为空时取发布包 ``agents/header-spec.yaml``。
+
+    Returns:
+        已校验的 header-spec 字典。
+
+    Raises:
+        Blocked: schema 标识不符或缺少 agents。
+        OSError: 文件不可读。
+    """
+    target = Path(path) if path is not None else HEADER_SPEC_PATH
+    spec = _load_yaml(target)
+    if spec.get("schema") != HEADER_SPEC_SCHEMA:
+        raise Blocked("invalid_header_spec: schema=" + str(spec.get("schema")))
+    if not isinstance(spec.get("agents"), dict) or not spec["agents"]:
+        raise Blocked("invalid_header_spec: missing_agents")
+    return spec
+
+
+def declared_agents(header_spec: dict[str, Any]) -> list[str]:
+    """按声明顺序返回 header-spec 中的 agent 名。
+
+    Args:
+        header_spec: 已校验的 header-spec。
+
+    Returns:
+        agent 名列表（保持文件内顺序，便于产物顺序稳定）。
+    """
+    return list(header_spec.get("agents", {}))
+
+
+def role_of(header_spec: dict[str, Any], agent: str) -> dict[str, Any]:
+    """取某个 agent 的角色语义取值。
+
+    Args:
+        header_spec: 已校验的 header-spec。
+        agent: agent 名。
+
+    Returns:
+        该 agent 的角色取值字典。
+
+    Raises:
+        Blocked: header-spec 未声明该 agent。
+    """
+    agents = header_spec.get("agents", {})
+    if agent not in agents:
+        raise Blocked("header_spec_missing_agent: " + str(agent))
+    return agents[agent]
+
+
+def validate_manifest(manifest: dict[str, Any]) -> None:
+    """校验 manifest 的结构、格式声明与降级策略是否自洽。
+
+    Args:
+        manifest: 已解析的 manifest。
+
+    Raises:
+        Blocked: 缺字段、format 与 extension 不一致、策略未登记或降级段不完整。
+    """
+    if not isinstance(manifest, dict):
+        raise Blocked("adapter_invalid_manifest: 期望映射结构")
+    for key in MANIFEST_KEYS:
+        if key not in manifest:
+            raise Blocked("adapter_missing_field: " + key)
+    if manifest["schema"] != MANIFEST_SCHEMA:
+        raise Blocked("adapter_invalid_manifest: schema=" + str(manifest["schema"]))
+    _validate_format(manifest)
+    for level in DISCOVERY_LEVELS:
+        if not manifest["discovery"].get(level):
+            raise Blocked("adapter_missing_field: discovery." + level)
+    for key in REQUIRED_FIELD_MAP:
+        if key not in manifest["field_map"]:
+            raise Blocked("adapter_missing_field: field_map." + key)
+    _validate_policies(manifest)
+
+
+def map_role(manifest: dict[str, Any], role: dict[str, Any]) -> dict[str, Any]:
+    """把一个角色语义取值映射成目标工具的字段值。
+
+    Args:
+        manifest: 已加载并校验的 manifest。
+        role: header-spec 中某个 agent 的角色取值。
+
+    Returns:
+        ``{"fields": 字段字典, "downgrades": 降级清单}``；``fields`` 的键顺序与
+        ``SEMANTIC_FIELDS`` 一致，保证 update 时 frontmatter 哈希稳定。
+
+    Raises:
+        Blocked: 角色取值缺字段、策略未登记，或策略所需的映射表缺少对应取值。
+    """
+    validate_manifest(manifest)
+    for field in SEMANTIC_FIELDS:
+        if field not in role:
+            raise Blocked("adapter_missing_field: role." + field)
+    fields: dict[str, Any] = {}
+    downgrades: list[dict[str, Any]] = []
+    for field in SEMANTIC_FIELDS:
+        policy = manifest["downgrade"].get(field, {"strategy": "keep"})
+        value, notes = _CONVERTERS[field](manifest, policy, role)
+        downgrades.extend(notes)
+        if value is _OMITTED:
+            continue
+        target = manifest["field_map"].get(field)
+        if target is None:
+            raise Blocked("adapter_missing_field: field_map." + field)
+        fields[str(target)] = value
+    return {"fields": fields, "downgrades": downgrades}
+
+
+def resolve_header(
+    manifest: dict[str, Any], header_spec: dict[str, Any], agent: str
+) -> dict[str, Any]:
+    """取角色取值并映射，供组装层一步拿到字段与降级清单。
+
+    Args:
+        manifest: 已加载并校验的 manifest。
+        header_spec: 已校验的 header-spec。
+        agent: agent 名。
+
+    Returns:
+        同 ``map_role`` 的返回值。
+
+    Raises:
+        Blocked: agent 未声明或映射失败。
+    """
+    return map_role(manifest, role_of(header_spec, agent))
+
+
+def discovery_dir(
+    manifest: dict[str, Any], level: str = "user", home: Path | str | None = None
+) -> Path:
+    """把 manifest 声明的发现目录解析成路径。
+
+    Args:
+        manifest: 已校验的 manifest。
+        level: ``user`` 或 ``project``；本期只写 user 级，project 级仅登记。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入，不得写真实主目录）。
+
+    Returns:
+        解析后的发现目录（``~`` 已展开；project 级相对路径原样返回）。
+
+    Raises:
+        Blocked: 该级别未在 manifest 中声明。
+    """
+    declared = (manifest.get("discovery") or {}).get(level)
+    if not declared:
+        raise Blocked("adapter_missing_field: discovery." + level)
+    base = Path(home) if home is not None else Path.home()
+    text = str(declared).strip().replace("\\", "/")
+    if text in ("~", "~/"):
+        return base
+    if text.startswith("~/"):
+        return base.joinpath(*[part for part in text[2:].split("/") if part])
+    return Path(text)
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    """读取 YAML 文件，非映射结构按非法处理。
+
+    Args:
+        path: 文件路径。
+
+    Returns:
+        解析后的字典。
+
+    Raises:
+        Blocked: YAML 语法错误或根节点不是映射。
+        OSError: 文件不可读。
+    """
+    try:
+        value = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    except yaml.YAMLError as error:
+        raise Blocked("invalid_yaml: " + str(path) + ": " + str(error)) from error
+    if not isinstance(value, dict):
+        raise Blocked("invalid_yaml: 期望映射结构: " + str(path))
+    return value
+
+
+def _validate_format(manifest: dict[str, Any]) -> None:
+    """校验成品格式与扩展名一致，TOML 还必须声明正文字段名。
+
+    Args:
+        manifest: 已解析的 manifest。
+
+    Raises:
+        Blocked: format 未登记、extension 与 format 不符、TOML 缺 body_field。
+    """
+    fmt = manifest["format"]
+    if fmt not in FORMAT_EXTENSIONS:
+        raise Blocked("adapter_invalid_manifest: format=" + str(fmt))
+    if manifest["extension"] != FORMAT_EXTENSIONS[fmt]:
+        raise Blocked(
+            "adapter_invalid_manifest: extension=" + str(manifest["extension"])
+        )
+    if fmt == "toml" and not manifest.get("body_field"):
+        raise Blocked("adapter_missing_field: body_field")
+
+
+def _validate_policies(manifest: dict[str, Any]) -> None:
+    """校验四类降级策略的取值域与必要参数。
+
+    Args:
+        manifest: 已解析的 manifest。
+
+    Raises:
+        Blocked: 缺策略、策略未登记、省略无原因或档位/映射表缺失。
+    """
+    downgrade = manifest["downgrade"]
+    for field in ("mode", "temperature", "permission", "tools"):
+        policy = downgrade.get(field)
+        if not isinstance(policy, dict) or not policy.get("strategy"):
+            raise Blocked("adapter_missing_field: downgrade." + field)
+        strategy = policy["strategy"]
+        if strategy not in ALLOWED_STRATEGIES[field]:
+            raise Blocked("adapter_unknown_strategy: " + field + "." + str(strategy))
+        if strategy == "omit" and not policy.get("reason"):
+            raise Blocked("adapter_missing_field: downgrade." + field + ".reason")
+        if strategy == "band" and not policy.get("bands"):
+            raise Blocked("adapter_missing_field: downgrade." + field + ".bands")
+        if strategy == "map" and not (policy.get("map") or policy.get("level_map")):
+            raise Blocked("adapter_missing_field: downgrade." + field + ".map")
+
+
+def _convert_name(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """name：所有工具都原样接收。"""
+    return role["name"], []
+
+
+def _convert_description(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """description：所有工具都原样接收。"""
+    return role["description"], []
+
+
+def _convert_mode(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """mode：keep 原样、map 查表、omit 省略并回报。"""
+    strategy = policy["strategy"]
+    value = role["mode"]
+    if strategy == "keep":
+        return value, []
+    if strategy == "omit":
+        return _OMITTED, [_downgrade("mode", value, None, policy)]
+    mapping = policy.get("map") or {}
+    if value not in mapping:
+        raise Blocked("adapter_missing_field: mode." + str(value))
+    notes: list[dict[str, Any]] = []
+    _record(notes, "mode", value, mapping[value], policy)
+    return mapping[value], notes
+
+
+def _convert_temperature(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """temperature：keep 原样、band 按档位近似、omit 省略并回报。"""
+    strategy = policy["strategy"]
+    value = role["temperature"]
+    if strategy == "keep":
+        return value, []
+    if strategy == "omit":
+        return _OMITTED, [_downgrade("temperature", value, None, policy)]
+    for band in policy.get("bands", []):
+        if value <= band["max"]:
+            notes: list[dict[str, Any]] = []
+            _record(notes, "temperature", value, band["value"], policy)
+            return band["value"], notes
+    raise Blocked("adapter_missing_field: temperature." + str(value))
+
+
+def _convert_permission(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """permission：path 保留路径规则、map 按级别降级、omit 省略并回报。"""
+    strategy = policy["strategy"]
+    permission = role["permission"]
+    if strategy == "keep":
+        return permission, []
+    if strategy == "path":
+        return _path_rules(permission), []
+    if strategy == "omit":
+        level = permission.get("level")
+        return _OMITTED, [_downgrade("permission", level, None, policy)]
+    level = permission.get("level")
+    level_map = policy.get("level_map") or {}
+    if level not in level_map:
+        raise Blocked("adapter_missing_field: permission.level." + str(level))
+    notes: list[dict[str, Any]] = []
+    _record(notes, "permission", level, level_map[level], policy)
+    return level_map[level], notes
+
+
+def _convert_tools(
+    manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
+) -> Conversion:
+    """tools：booleans 布尔开关、csv/list 工具名清单、omit 省略并回报。"""
+    strategy = policy["strategy"]
+    selected = role.get("tools", {})
+    if strategy == "keep":
+        return dict(selected), []
+    if strategy == "omit":
+        enabled = [key for key, value in selected.items() if value]
+        return _OMITTED, [_downgrade("tools", enabled, None, policy)]
+    names = (manifest.get("tools") or {}).get("names") or {}
+    if strategy == "booleans":
+        return _boolean_tools(names, selected)
+    if strategy in ("csv", "list"):
+        return _named_tools(names, selected, strategy)
+    raise Blocked("adapter_unknown_strategy: tools." + str(strategy))
+
+
+def _path_rules(permission: dict[str, Any]) -> dict[str, Any]:
+    """只保留路径级 edit / bash 规则；level 是语义抽象，不进成品。"""
+    return {
+        "edit": dict(permission.get("edit", {})),
+        "bash": dict(permission.get("bash", {})),
+    }
+
+
+def _boolean_tools(
+    names: dict[str, Any], selected: dict[str, bool]
+) -> Conversion:
+    """布尔开关形式：{工具键: true/false}，本工具没有的能力不出现在成品里。"""
+    result: dict[str, bool] = {}
+    notes: list[dict[str, Any]] = []
+    for key, enabled in selected.items():
+        target = names.get(key)
+        if target is None:
+            if enabled:
+                notes.append(
+                    _downgrade("tools." + key, True, None, NO_TOOL_NAME_POLICY)
+                )
+            continue
+        result[str(target)] = bool(enabled)
+    return result, notes
+
+
+def _named_tools(
+    names: dict[str, Any], selected: dict[str, bool], style: str
+) -> Conversion:
+    """工具名清单形式：一个语义能力可展开为多个工具名，去重保序。"""
+    collected: list[str] = []
+    notes: list[dict[str, Any]] = []
+    for key, enabled in selected.items():
+        if not enabled:
+            continue
+        target = names.get(key)
+        if target is None:
+            notes.append(
+                _downgrade("tools." + key, True, None, {"reason": REASON_NO_TOOL_NAME})
+            )
+            continue
+        for name in target if isinstance(target, list) else [target]:
+            if name not in collected:
+                collected.append(str(name))
+    return (",".join(collected) if style == "csv" else collected), notes
+
+
+def _downgrade(
+    field: str, before: Any, after: Any, policy: dict[str, Any]
+) -> dict[str, Any]:
+    """构造一条降级记录；manifest 未写原因时给出兜底说明，保证报告无空原因。"""
+    reason = policy.get("reason") or "按 manifest 的 " + field + " 策略降级"
+    return {
+        "field": field,
+        "from": before,
+        "to": after,
+        "reason": reason,
+    }
+
+
+def _record(
+    notes: list[dict[str, Any]],
+    field: str,
+    before: Any,
+    after: Any,
+    policy: dict[str, Any],
+) -> None:
+    """仅在取值真的改变时记录降级，避免同值映射污染报告。"""
+    if before != after:
+        notes.append(_downgrade(field, before, after, policy))
+
+
+_CONVERTERS: dict[str, Converter] = {
+    "name": _convert_name,
+    "description": _convert_description,
+    "mode": _convert_mode,
+    "temperature": _convert_temperature,
+    "tools": _convert_tools,
+    "permission": _convert_permission,
+}

@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zmcpz-harness:config-schema",
+  "title": "zmcpz-harness 项目四配置",
+  "description": "校验 <项目>/zmcpz-harness/ 下的 schema.yaml、config.yaml、config.local.yaml。configuration.py 按 $defs 逐文件引用（$ref: #/$defs/<名>），不整体校验。相对路径以声明它的配置文件所在目录解析（该校验只管形状，不管可达性）。",
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "description": "非空字符串；路径类字段在此层不校验存在性，由 doctor 负责可达性。",
+      "pattern": "\\S"
+    },
+    "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "来源标识，参与 config.local.yaml 的按 id 覆盖，因此限制为稳定字符集。",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "productSource": {
+      "type": "object",
+      "description": "产品来源：需求记录所在仓库或本地目录。",
+      "required": [
+        "id",
+        "localPath"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceId"
+        },
+        "repository": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "localPath": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "knowledgeSource": {
+      "type": "object",
+      "description": "知识来源：1..n 个知识库，entry 为相对 localPath 的入口文件，version 为整数版本号。",
+      "required": [
+        "id",
+        "localPath",
+        "entry",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceId"
+        },
+        "repository": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "localPath": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "entry": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "知识库整数版本号；dev-design.md 记录引用版本，不一致只提示不阻断。"
+        }
+      }
+    },
+    "localSourceOverride": {
+      "type": "object",
+      "description": "config.local.yaml 的个人覆盖项：只允许按 id 覆盖 localPath，不得改动 entry/version 等共享强制项。",
+      "required": [
+        "id",
+        "localPath"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sourceId"
+        },
+        "localPath": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "params": {
+      "type": "object",
+      "description": "业务参数：agent 运行时经 config resolve 读取 effectiveParams，正文只写读取指令与缺省值。",
+      "additionalProperties": false,
+      "properties": {
+        "BATCH_MAX_LOC": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "单批最大 Δ代码量（缺省 1500）。"
+        },
+        "BATCH_MAX_FILES": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "单批最大改动文件数（缺省 20）。"
+        },
+        "BATCH_MAX_HOURS": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "单批最大工时（缺省 20）。"
+        },
+        "BATCH_MIN_LOC": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "最小批次兜底阈值（缺省 100）。"
+        }
+      }
+    },
+    "schemaFile": {
+      "type": "object",
+      "description": "schema.yaml：模板选择 + 目录声明 + 业务参数，项目内共享并入库。",
+      "required": [
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "templates": {
+          "type": "object",
+          "description": "模板名 → 用户级模板库中的模板；未选定写 null（无 TTY 不猜）。",
+          "additionalProperties": false,
+          "properties": {
+            "prd": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "dev": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "test": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            }
+          }
+        },
+        "layout": {
+          "type": "object",
+          "description": "目录声明：需求档案目录与知识库目录（相对项目根）。",
+          "additionalProperties": false,
+          "properties": {
+            "requirements": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "knowledge": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        }
+      }
+    },
+    "configFile": {
+      "type": "object",
+      "description": "config.yaml：外部来源定义，项目内共享并入库。",
+      "required": [
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "productSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/productSource"
+          }
+        },
+        "knowledgeSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/knowledgeSource"
+          }
+        }
+      }
+    },
+    "configLocalFile": {
+      "type": "object",
+      "description": "config.local.yaml：个人本机路径覆盖，不入库；只能覆盖已声明来源的 localPath。",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "productSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/localSourceOverride"
+          }
+        },
+        "knowledgeSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/localSourceOverride"
+          }
+        }
+      }
+    }
+  }
+}
