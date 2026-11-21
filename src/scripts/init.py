@@ -8,14 +8,21 @@
 输出：初始化摘要（基座、项目目录、配置播种清单、模板候选、最终选择、备份、是否幂等）。
 
 流程（对应 design「init」与 plan 功能 F）：
-    1. 检测基地已装：``<基地>/VERSION`` 与 ``<基地>/scripts/harness.py`` 必须存在，否则阻断；
+    1. 检测基地已装：``<基地>/manifest.json`` 须登记 ``assembly`` 且 ``<基地>/.venv``
+       存在，否则阻断；
     2. 建骨架目录 ``<工作区>/zmcpz-harness/``；
     3. 从发布包 ``config/*.example.yaml`` 与 ``config/schema.json`` 播种四配置，
        已存在不覆盖，``--force`` 才覆盖并先备份；
-    4. 扫 ``templates/<kind>/*.md`` 的 frontmatter 列候选；未显式选定的类别在
+    4. 写项目配置目录下的 ``.gitignore``（含 ``config.local.yaml``；已存在则按行合并、幂等）；
+    5. 扫 ``templates/<kind>/*.md`` 的 frontmatter 列候选；未显式选定的类别在
        非 dry-run 下以 DecisionRequired（退出码 3）要求人工决定，dry-run 只列候选；
-    5. 把模板选择以 ``名称@版本`` 写入 ``schema.yaml.templates``；
-    6. 可重入：四配置齐备且模板已定时再次执行返回 ``unchanged=True``，不改动文件。
+    6. 把模板选择以 ``名称@版本`` 写入 ``schema.yaml.templates``；
+    7. ``schema.yaml`` 已存在且未 ``--force`` 时，若本次显式选择了模板，则只按
+       ``templates:`` 块逐键替换显式选择的键（``action="update_templates"``，
+       其余行逐字节保留、改动前备份；文件缺 ``templates:`` 块时在文末补一段）；
+       未显式选择则完全不碰该文件；
+    8. 可重入：四配置齐备、``.gitignore`` 已含目标行且模板已定时再次执行返回
+       ``unchanged=True``，不改动文件；不写任何 ``*-flow-state.json``。
 
 只读边界：本命令只写项目骨架与一个 init 备份目录；不写业务资料、不拉产品 PRD、
 不联网、不修改已存在的需求档案目录。模板元信息用 PyYAML 解析（不经 jsonschema），
@@ -53,19 +60,32 @@ CONFIG_TARGET = "config.yaml"
 LOCAL_TARGET = "config.local.yaml"
 SCHEMA_JSON_TARGET = "schema.json"
 
+# init 维护的项目配置目录 .gitignore：只兜 config.local.yaml（个人本机路径不入库）。
+GITIGNORE_NAME = ".gitignore"
+GITIGNORE_LINES = ("config.local.yaml",)
+GITIGNORE_HEADER = "# 由 zmcpz-harness init 维护：个人本机配置不入库。"
+
 TEMPLATE_KINDS = ("prd", "dev", "test")
 SELECTABLE_KINDS = ("prd", "dev")
 CANDIDATE_FIELDS = ("name", "version", "applicable", "summary", "schema")
 TEMPLATE_FRONTMATTER = re.compile(
     r"\A---[ \t]*\r?\n(?P<body>.*?)\r?\n---(?:[ \t]*\r?\n|\Z)", re.DOTALL
 )
-TEMPLATE_VALUE = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)(?P<key>prd|dev|test):[ \t]*null[ \t]*$"
+# ``templates:`` 块头：顶层声明键，允许尾随注记。
+TEMPLATES_BLOCK_HEAD = re.compile(
+    r"^(?P<indent>[ \t]*)templates[ \t]*:[ \t]*(?:#.*)?$"
+)
+# 块内单个键行：``prd/dev/test: 值 [ # 注记]``。
+TEMPLATE_ITEM = re.compile(
+    r"^(?P<indent>[ \t]+)(?P<key>prd|dev|test)[ \t]*:[ \t]*"
+    r"(?P<value>[^#]*?)[ \t]*(?P<comment>#.*)?$"
 )
 TEMPLATE_KIND_PREFIX = re.compile(
     r"^(?P<kind>prd|dev)\s*[:=]\s*(?P<value>.+)$", re.IGNORECASE
 )
 INIT_BACKUP_PREFIX = "init-"
+# 写前需备份的配置动作：force 整份覆盖，以及只改 templates 段的增量更新。
+BACKUP_ACTIONS = ("overwrite", "update_templates")
 
 
 @dataclass(frozen=True)
@@ -102,7 +122,9 @@ def init(request: InitRequest) -> dict[str, Any]:
 
     Returns:
         初始化摘要字典，含 ``base`` / ``workspace`` / ``project`` / ``dryRun`` /
-        ``unchanged`` / ``backup`` / ``configs`` / ``candidates`` / ``selected``。
+        ``unchanged`` / ``backup`` / ``configs`` / ``gitignore`` / ``candidates`` /
+        ``selected``；``configs[].action`` 可为 ``create`` / ``update_templates`` /
+        ``overwrite`` / ``keep``。
 
     Raises:
         Blocked: 基地未安装、配置样例缺失、模板名未知或有歧义、模板元信息非法。
@@ -118,11 +140,12 @@ def init(request: InitRequest) -> dict[str, Any]:
 
     sources = _config_sources(package)
     candidates = _template_candidates(package)
+    selected, updates = _select_templates(candidates, request)
     project = workspace / PROJECT_DIR_NAME
-    config_plan = _config_plan(project, sources, request.force)
     schema_is_fresh = not (project / SCHEMA_TARGET).is_file() or request.force
+    config_plan = _config_plan(project, sources, request.force, updates)
+    gitignore_plan = _gitignore_plan(project)
 
-    selected = _select_templates(candidates, request)
     if schema_is_fresh:
         missing = [kind for kind in SELECTABLE_KINDS if selected.get(kind) is None]
         if missing and not request.dry_run:
@@ -150,12 +173,18 @@ def init(request: InitRequest) -> dict[str, Any]:
         "workspace": str(workspace),
         "project": str(project),
         "dryRun": request.dry_run,
-        "unchanged": _is_unchanged(config_plan, schema_is_fresh, selected),
+        "unchanged": _is_unchanged(
+            config_plan, schema_is_fresh, selected, gitignore_plan
+        ),
         "backup": None,
         "configs": [
             {"name": item["name"], "action": item["action"], "path": item["path"]}
             for item in config_plan
         ],
+        "gitignore": {
+            "path": gitignore_plan["path"],
+            "action": gitignore_plan["action"],
+        },
         "candidates": candidates,
         "selected": selected,
     }
@@ -163,26 +192,26 @@ def init(request: InitRequest) -> dict[str, Any]:
         return summary
 
     backup = _backup_overwritten(base, project, config_plan)
-    _write_configs(project, config_plan, selected, schema_is_fresh)
+    _write_configs(project, config_plan, updates, schema_is_fresh)
+    _write_gitignore(gitignore_plan)
     summary["backup"] = backup
     return summary
 
 
 def _require_installed(base: Path) -> None:
-    """确认基地已安装（VERSION 与实现入口齐全）。
+    """确认基地已安装（归属清单登记成品且运行环境存在）。
 
     Args:
         base: 用户级基地目录。
 
     Raises:
-        Blocked: 基地缺少 VERSION 或 ``scripts/harness.py``。
+        Blocked: 归属清单缺失或未登记成品，或基地 .venv 不存在。
     """
     import installation  # 延迟导入：基地探测依赖第三方包
 
-    if not (base / installation.VERSION_NAME).is_file():
+    if not installation.load_manifest(base).get("assembly"):
         raise Blocked("installation_required: " + str(base))
-    harness = base / installation.SCRIPTS_DIR_NAME / installation.HARNESS_MODULE
-    if not harness.is_file():
+    if not (base / installation.VENV_DIR_NAME).is_dir():
         raise Blocked("installation_required: " + str(base))
 
 
@@ -216,7 +245,10 @@ def _config_sources(package: Path) -> dict[str, bytes]:
 
 
 def _config_plan(
-    project: Path, sources: dict[str, bytes], force: bool
+    project: Path,
+    sources: dict[str, bytes],
+    force: bool,
+    updates: dict[str, str | None],
 ) -> list[dict[str, Any]]:
     """计算四配置播种计划（只读比对，不落盘）。
 
@@ -224,10 +256,13 @@ def _config_plan(
         project: 项目骨架目录。
         sources: ``{目标文件名: 样例字节}``。
         force: 是否覆盖已存在的配置。
+        updates: 本次显式选择的模板 ``{类别: 名称@版本 或 None}``；为空表示未显式选择。
 
     Returns:
         ``[{name, path, data, action, sha}]``；
-        ``action`` 为 ``create`` / ``overwrite`` / ``keep``。
+        ``action`` 为 ``create`` / ``overwrite`` / ``update_templates`` / ``keep``。
+        ``update_templates`` 只出现在 ``schema.yaml`` 已存在、未 ``--force`` 且本次
+        显式选择了模板时，``data`` 为只替换 ``templates:`` 段后的目标字节。
     """
     plan: list[dict[str, Any]] = []
     for name in (SCHEMA_TARGET, CONFIG_TARGET, LOCAL_TARGET, SCHEMA_JSON_TARGET):
@@ -237,6 +272,10 @@ def _config_plan(
             action = "create"
         elif force:
             action = "overwrite"
+        elif name == SCHEMA_TARGET and updates:
+            existing = target.read_bytes()
+            data = _inject_templates(existing, updates)
+            action = "update_templates" if data != existing else "keep"
         else:
             action = "keep"
         plan.append(
@@ -313,7 +352,7 @@ def _read_candidate(path: Path) -> dict[str, str]:
 
 def _select_templates(
     candidates: dict[str, list[dict[str, str]]], request: InitRequest
-) -> dict[str, str | None]:
+) -> tuple[dict[str, str | None], dict[str, str | None]]:
     """把统一模板参数与兼容参数解析为 ``名称@版本``。
 
     Args:
@@ -321,27 +360,33 @@ def _select_templates(
         request: 初始化入参（提供统一与兼容模板选择字段）。
 
     Returns:
-        ``{类别: 名称@版本 或 None}``；``test`` 类别恒为 None（本期无模板）。
+        ``(全量选择, 显式选择)``：前者 ``{类别: 名称@版本 或 None}``，``test``
+        恒为 None；后者只含本次参数中真实给出的类别，供「已有 schema 只增量
+        更新显式键」使用。
 
     Raises:
         Blocked: 模板名未知、类别非法或同时匹配到多个候选。
     """
     selected: dict[str, str | None] = {}
+    explicit: dict[str, str | None] = {}
     for item in _unified_values(request):
         kind, value = _match_unified(item, candidates)
         if kind in selected and selected[kind] != value:
             raise Blocked("ambiguous_template: " + kind + ":" + item)
         selected[kind] = value
+        explicit[kind] = value
     given = {"prd": request.template_prd, "dev": request.template_dev}
     for kind in SELECTABLE_KINDS:
         requested = given[kind]
         if requested is None or not requested.strip():
             continue
-        selected[kind] = _match_candidate(kind, requested.strip(), candidates[kind])
+        value = _match_candidate(kind, requested.strip(), candidates[kind])
+        selected[kind] = value
+        explicit[kind] = value
     for kind in SELECTABLE_KINDS:
         selected.setdefault(kind, None)
     selected["test"] = None
-    return selected
+    return selected, explicit
 
 
 def _unified_values(request: InitRequest) -> list[str]:
@@ -513,6 +558,7 @@ def _is_unchanged(
     config_plan: list[dict[str, Any]],
     schema_is_fresh: bool,
     selected: dict[str, str | None],
+    gitignore_plan: dict[str, Any],
 ) -> bool:
     """判断本次初始化是否会改变磁盘状态（幂等判定）。
 
@@ -520,15 +566,69 @@ def _is_unchanged(
         config_plan: 配置播种计划。
         schema_is_fresh: schema.yaml 是否由本次新建或强制覆盖。
         selected: 模板选择结果。
+        gitignore_plan: ``.gitignore`` 写入计划。
 
     Returns:
-        真表示所有配置已存在且内容一致、无需写模板选择。
+        真表示所有配置与 ``.gitignore`` 已是目标状态、无需写模板选择。
     """
     if any(item["action"] != "keep" for item in config_plan):
+        return False
+    if gitignore_plan["action"] != "keep":
         return False
     if schema_is_fresh and any(selected.get(kind) for kind in SELECTABLE_KINDS):
         return False
     return True
+
+
+def _gitignore_plan(project: Path) -> dict[str, Any]:
+    """计算项目配置目录 ``.gitignore`` 的写入计划（只读比对，不落盘）。
+
+    Args:
+        project: 项目骨架目录。
+
+    Returns:
+        ``{path, action, lines}``；``action`` 为 ``create``（新建）/ ``update``
+        （已有文件缺行）/ ``keep``（已含全部目标行）；``lines`` 为待补行。
+    """
+    path = project / GITIGNORE_NAME
+    if not path.is_file():
+        return {
+            "path": str(path),
+            "action": "create",
+            "lines": list(GITIGNORE_LINES),
+        }
+    existing = {
+        line.strip()
+        for line in path.read_text(encoding="utf-8-sig").splitlines()
+        if line.strip()
+    }
+    missing = [line for line in GITIGNORE_LINES if line not in existing]
+    return {
+        "path": str(path),
+        "action": "update" if missing else "keep",
+        "lines": missing,
+    }
+
+
+def _write_gitignore(plan: dict[str, Any]) -> None:
+    """按计划新建或合并写入 ``.gitignore``（已存在内容逐行保留）。
+
+    Args:
+        plan: ``_gitignore_plan`` 的返回结构。
+
+    Raises:
+        OSError: 读取或写入失败。
+    """
+    if plan["action"] == "keep":
+        return
+    path = Path(plan["path"])
+    if plan["action"] == "create":
+        save(path, GITIGNORE_HEADER + "\n" + "\n".join(plan["lines"]) + "\n")
+        return
+    text = path.read_text(encoding="utf-8-sig")
+    if text and not text.endswith(("\n", "\r")):
+        text += "\n"
+    save(path, text + "\n".join(plan["lines"]) + "\n")
 
 
 def _backup_overwritten(
@@ -549,7 +649,9 @@ def _backup_overwritten(
     """
     import installation  # 延迟导入：备份目录常量来自 installation
 
-    overwritten = [item for item in config_plan if item["action"] == "overwrite"]
+    overwritten = [
+        item for item in config_plan if item["action"] in BACKUP_ACTIONS
+    ]
     if not overwritten:
         return None
     backup = base / installation.BACKUPS_DIR_NAME / (
@@ -565,7 +667,7 @@ def _backup_overwritten(
 def _write_configs(
     project: Path,
     config_plan: list[dict[str, Any]],
-    selected: dict[str, str | None],
+    updates: dict[str, str | None],
     schema_is_fresh: bool,
 ) -> None:
     """写项目骨架与需播种的配置，并把模板选择写入 schema.yaml。
@@ -573,7 +675,7 @@ def _write_configs(
     Args:
         project: 项目骨架目录。
         config_plan: 配置播种计划。
-        selected: 模板选择结果。
+        updates: 本次显式选择的模板；新建/force 覆盖时注入样例的 ``templates:`` 段。
         schema_is_fresh: schema.yaml 是否由本次新建或强制覆盖。
 
     Raises:
@@ -585,30 +687,161 @@ def _write_configs(
             continue
         data = item["data"]
         if item["name"] == SCHEMA_TARGET and schema_is_fresh:
-            data = _inject_templates(data, selected)
+            data = _inject_templates(data, updates)
         save(Path(item["path"]), data)
 
 
-def _inject_templates(data: bytes, selected: dict[str, str | None]) -> bytes:
-    """把模板选择写进 schema.yaml 的 ``templates`` 段（保留样例其余内容）。
+def _inject_templates(data: bytes, updates: dict[str, str | None]) -> bytes:
+    """按显式选择重写 schema.yaml ``templates:`` 段的值。
 
     Args:
-        data: schema 样例的原始字节（UTF-8）。
-        selected: ``{类别: 名称@版本 或 None}``。
+        data: schema.yaml 原始字节（UTF-8）。
+        updates: ``{类别: 名称@版本 或 None}``；只含本次显式选择的键。
 
     Returns:
-        替换 ``templates`` 三个键后的字节；某类别未选定时写 ``null``。
+        替换后的字节；未给出任何选择时原样返回。
+
+    Raises:
+        Blocked: 缺 ``templates:`` 块且补块结果不是可解析的 YAML 映射
+            （如原文件顶层为 flow 映射）。
 
     Notes:
-        只替换 ``prd`` / ``dev`` / ``test`` 后面紧跟 ``null`` 的行，避免误伤
-        schema.json 等其它内容；值用双引号包裹，保证 ``名称@版本`` 是合法 YAML 标量。
+        只替换块内 ``prd`` / ``dev`` / ``test`` 三个键的值，块外内容（``version``、
+        ``params``、注释、空行）逐字节保留；块内缺失的键按声明顺序补在块尾。
+        文件缺少 ``templates:`` 块时在文末补一段（只含本次显式选择的键），
+        避免「报了选中却一个字节都没写」。
+        值统一用双引号包裹，保证 ``名称@版本`` 是合法 YAML 标量。
     """
+    if not updates:
+        return data
     text = data.decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    located = _locate_templates_block(lines)
+    if located is None:
+        # 缺 templates 块时按显式选择补一段，块外内容逐字节保留。
+        eol = "\r\n" if b"\r\n" in data else "\n"
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] += eol
+        lines.extend(
+            ["templates:" + eol]
+            + [
+                "  " + kind + ": " + _render_template_value(updates[kind]) + eol
+                for kind in TEMPLATE_KINDS
+                if kind in updates
+            ]
+        )
+        injected = "".join(lines).encode("utf-8")
+        # 后置校验：flow 风格顶层（如 `{version: 1}`）追加块会产生非法 YAML，
+        # 宁可报错也不写出读不回来的配置。
+        _require_templates_parsable(injected)
+        return injected
+    start, insert_at, child_indent, eol = located
+    seen: set[str] = set()
+    for index in range(start + 1, insert_at):
+        updated, key = _replace_template_line(lines[index], updates)
+        if key is None:
+            continue
+        lines[index] = updated
+        seen.add(key)
+    missing = [kind for kind in TEMPLATE_KINDS if kind in updates and kind not in seen]
+    if missing:
+        if insert_at > 0 and not lines[insert_at - 1].endswith(("\n", "\r")):
+            lines[insert_at - 1] += eol
+        lines[insert_at:insert_at] = [
+            child_indent + kind + ": " + _render_template_value(updates[kind]) + eol
+            for kind in missing
+        ]
+    return "".join(lines).encode("utf-8")
 
-    def replace(match: re.Match[str]) -> str:
-        key = match.group("key")
-        value = selected.get(key)
-        rendered = "null" if value is None else '"' + value + '"'
-        return match.group("indent") + key + ": " + rendered
 
-    return TEMPLATE_VALUE.sub(replace, text).encode("utf-8")
+def _require_templates_parsable(data: bytes) -> None:
+    """校验注入结果仍是含 ``templates`` 的 YAML 映射。
+
+    Args:
+        data: 注入后的 ``schema.yaml`` 字节。
+
+    Raises:
+        Blocked: 结果不可解析或缺少 ``templates`` 映射。
+    """
+    import yaml  # 延迟导入：仅此处需要
+
+    try:
+        value = yaml.safe_load(data.decode("utf-8"))
+    except yaml.YAMLError as error:
+        raise Blocked("schema_not_block_style: templates") from error
+    if not isinstance(value, dict) or not isinstance(value.get("templates"), dict):
+        raise Blocked("schema_not_block_style: templates")
+
+
+def _locate_templates_block(
+    lines: list[str],
+) -> tuple[int, int, str, str] | None:
+    """定位 ``templates:`` 块的行范围与缩进。
+
+    Args:
+        lines: 保留行尾的原文件行列表。
+
+    Returns:
+        ``(块首行下标, 插入位置下标, 子键缩进, 行尾)``；无该块时为 None。
+        插入位置为块内最后一个非空子行之后。
+    """
+    for index, line in enumerate(lines):
+        match = TEMPLATES_BLOCK_HEAD.match(line.rstrip("\r\n"))
+        if match is None:
+            continue
+        block_indent = match.group("indent")
+        insert_at = index + 1
+        child_indent = block_indent + "  "
+        has_child = False
+        for cursor in range(index + 1, len(lines)):
+            child_body = lines[cursor].rstrip("\r\n")
+            if not child_body.strip():
+                continue
+            leading = child_body[: len(child_body) - len(child_body.lstrip())]
+            if len(leading) <= len(block_indent):
+                break
+            if not has_child:
+                child_indent = leading
+                has_child = True
+            insert_at = cursor + 1
+        eol = "\r\n" if line.endswith("\r\n") else "\n"
+        return index, insert_at, child_indent, eol
+    return None
+
+
+def _replace_template_line(
+    line: str, updates: dict[str, str | None]
+) -> tuple[str, str | None]:
+    """替换单行模板键值（非模板键行原样返回）。
+
+    Args:
+        line: 原始行（保留行尾）。
+        updates: ``{类别: 名称@版本 或 None}``。
+
+    Returns:
+        ``(替换后行, 命中的类别或 None)``；命中类别但不在 ``updates`` 内时行不变。
+    """
+    body = line.rstrip("\r\n")
+    match = TEMPLATE_ITEM.match(body)
+    if match is None:
+        return line, None
+    key = match.group("key")
+    if key not in updates:
+        return line, key
+    comment = match.group("comment")
+    suffix = " " + comment if comment else ""
+    eol = line[len(body) :]
+    rendered = _render_template_value(updates[key])
+    return match.group("indent") + key + ": " + rendered + suffix + eol, key
+
+
+def _render_template_value(value: str | None) -> str:
+    """把模板选择渲染为 YAML 标量文本。
+
+    Args:
+        value: ``名称@版本`` 或 None。
+
+    Returns:
+        ``null`` 或双引号包裹的值。
+    """
+    return "null" if value is None else '"' + value + '"'

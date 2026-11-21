@@ -175,7 +175,7 @@ def _phase_logger(args: argparse.Namespace) -> Callable[..., None] | None:
 
 
 def handle_install(args: argparse.Namespace) -> dict[str, object]:
-    """执行 install：三层落盘 + 多工具组装 + 归属清单。
+    """执行 install：组装成品到工具发现目录 + 写归属清单（基地只存状态）。
 
     Args:
         args: 已解析的命令行参数（``--package`` / ``--tools`` / ``--agent`` /
@@ -203,7 +203,7 @@ def handle_install(args: argparse.Namespace) -> dict[str, object]:
 
 
 def handle_update(args: argparse.Namespace) -> dict[str, object]:
-    """执行 update：从发布包刷新基地并重刷已装工具。
+    """执行 update：从发布包重刷已装工具并更新归属清单。
 
     Args:
         args: 已解析的命令行参数。
@@ -229,13 +229,13 @@ def handle_update(args: argparse.Namespace) -> dict[str, object]:
 
 
 def handle_uninstall(args: argparse.Namespace) -> dict[str, object]:
-    """执行 uninstall：按归属清单删除受管文件，保留人工改动。
+    """执行 uninstall：按归属清单删除成品，保留人工改动与运行环境。
 
     Args:
         args: 已解析的命令行参数。
 
     Returns:
-        ``installation.uninstall`` 的卸载摘要。
+        ``installation.uninstall`` 的卸载摘要（含 ``venv.removed=false``）。
 
     Raises:
         Blocked: 多余位置参数、清单缺失或工具未安装。
@@ -305,34 +305,57 @@ def handle_init(args: argparse.Namespace) -> dict[str, object]:
 
 
 def handle_config(args: argparse.Namespace) -> dict[str, object]:
-    """执行 config resolve：只读解析项目四配置为有效配置。
+    """执行 config 子操作：``resolve`` 只读解析，``link`` 写入个人本机路径。
 
     Args:
-        args: 已解析的命令行参数；位置参数须为 ``resolve``。
+        args: 已解析的命令行参数；位置参数为 ``resolve`` / ``link``（缺省 resolve）。
 
     Returns:
-        ``configuration.resolve`` 的四键结果。
+        ``resolve`` 返回四键结果；``link`` 返回写入摘要。
 
     Raises:
-        Blocked: 子操作非 resolve、缺 workspace 或配置非法。
+        Blocked: 子操作未知、缺 workspace 或配置非法。
     """
-    if args.argument not in (None, "resolve"):
-        raise Blocked("unknown_config_operation: " + args.argument)
+    operation = args.argument or "resolve"
+    if operation not in CONFIG_OPERATIONS:
+        raise Blocked("unknown_config_operation: " + str(operation))
     workspace = _require_workspace(args)
     import configuration  # 延迟导入：jsonschema 由基地 .venv 提供
 
+    if operation == "link":
+        return configuration.link(
+            workspace,
+            force=bool(getattr(args, "force", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+            interactive=_config_interactive(args),
+        )
     return configuration.resolve(workspace)
 
 
+def _config_interactive(args: argparse.Namespace) -> bool:
+    """判断 ``config link`` 是否可进入询问（复用 tty_guide 的 TTY 判定）。
+
+    Args:
+        args: 已解析的命令行参数（``--json`` 会强制关闭询问）。
+
+    Returns:
+        输出为 human 且 stdin 为终端时返回 True。
+    """
+    mode = MODE_JSON if getattr(args, "json", False) else MODE_AUTO
+    return tty_guide.can_guide(
+        mode=mode, env=os.environ, stdin=sys.stdin, stdout=sys.stdout
+    )
+
+
 def handle_templates(args: argparse.Namespace) -> dict[str, object]:
-    """执行 templates：查询模板有效值与候选（test 类别预留为空）。
+    """执行 templates：查询模板有效值、命中路径与候选（test 类别预留为空）。
 
     Args:
         args: 已解析的命令行参数（``--kind`` / ``--workspace`` / ``--package``）。
 
     Returns:
-        模板查询结果：``kind`` / ``effective`` / ``source`` / ``candidates`` /
-        ``unique``，test 类别附 ``reserved=True``。
+        模板查询结果：``kind`` / ``effective`` / ``source`` / ``effectivePath`` /
+        ``candidates`` / ``unique`` / ``warnings``，test 类别附 ``reserved=True``。
 
     Raises:
         Blocked: 模板类别非法或项目级模板声明损坏。
@@ -385,6 +408,9 @@ HANDLERS: dict[str, Handler] = {
 # 设计文档已定义但本产品明确不实现的两个命令（见 plan §7 全局排除项）。
 UNAVAILABLE_OPERATIONS: frozenset[str] = frozenset({"precheck-product", "digest"})
 
+# config 子操作：resolve 只读解析，link 写入个人本机路径。
+CONFIG_OPERATIONS: tuple[str, ...] = ("resolve", "link")
+
 # 每个子命令帮助按 openspec 的「调用形态 / 输入 / 输出 / 退出码」四段式组织。
 # 元组依次为：一句话摘要、调用、输入、输出。
 SUBCOMMAND_HELP: dict[str, tuple[str, str, str, str]] = {
@@ -402,17 +428,17 @@ SUBCOMMAND_HELP: dict[str, tuple[str, str, str, str]] = {
         "安装摘要：版本、工具、文件计数与成品清单、降级、冲突、备份。",
     ),
     "update": (
-        "从发布包刷新基地并重刷已装工具",
+        "从发布包重刷已装工具并更新归属清单",
         "update [--tools 名称[,名称...]] [--agent 名称|前缀*] [--package 路径] "
         "[--force] [--dry-run]",
         "发布包路径、目标工具与 agent 清单。",
         "安装摘要并附 mode=update。",
     ),
     "uninstall": (
-        "按归属清单删除受管文件并保留人工改动",
+        "按归属清单删除成品并保留人工改动与运行环境",
         "uninstall [--scope full|partial] [--tools 名称[,名称...]] [--dry-run]",
-        "卸载范围与目标工具清单；full 会删除基地 .venv 但保留 logs/。",
-        "卸载摘要：删除与保留清单、venv 清理与复用提示。",
+        "卸载范围与目标工具清单；full 只删成品并保留 .venv 与 logs/。",
+        "卸载摘要：删除与保留清单、venv 保留提示。",
     ),
     "rollback": (
         "从基地内备份快照恢复",
@@ -427,16 +453,16 @@ SUBCOMMAND_HELP: dict[str, tuple[str, str, str, str]] = {
         "初始化摘要：骨架、配置清单、模板候选与最终选择。",
     ),
     "templates": (
-        "查询模板有效值与候选（test 类别已预留为空）",
+        "查询模板有效值、命中路径与候选（test 类别已预留为空）",
         "templates --kind prd|dev|test",
         "模板类别。",
-        "模板查询结果：effective、source、candidates、unique。",
+        "模板查询结果：effective、source、effectivePath、candidates、unique。",
     ),
     "config": (
-        "只读解析项目四配置为有效配置",
-        "config [resolve] [--workspace 路径]",
-        "项目工作区（缺省为当前目录）。",
-        "四键结果：config、effectiveParams、fieldSources、configDigest。",
+        "解析项目配置（resolve）或写入个人本机路径（link）",
+        "config [resolve|link] [--force] [--dry-run] [--workspace 路径]",
+        "项目工作区与子操作；link 逐条询问知识库本机路径（空输入=跳过）。",
+        "resolve 输出四键结果；link 输出 written / path / sources / dryRun。",
     ),
     "doctor": (
         "只读检查安装完整性与配置一致性",
@@ -549,7 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--scope",
         choices=("full", "partial"),
         default="full",
-        help="卸载范围；full 删除基地 .venv 但保留 logs/（默认 full）",
+        help="卸载范围；full 只删成品并保留 .venv 与 logs/（默认 full）",
     )
     uninstall_parser.add_argument("--dry-run", action="store_true", help="只输出计划，不落盘")
 
@@ -600,7 +626,15 @@ def build_parser() -> argparse.ArgumentParser:
         description=_subcommand_description("config"),
         parents=[child_common],
     )
-    config_parser.add_argument("argument", nargs="?", help="子操作，仅支持 resolve，可省略")
+    config_parser.add_argument(
+        "argument", nargs="?", help="子操作：resolve（缺省）或 link"
+    )
+    config_parser.add_argument(
+        "--force", action="store_true", help="link：按 config.yaml 声明的 localPath 补齐，不询问"
+    )
+    config_parser.add_argument(
+        "--dry-run", action="store_true", help="link：只输出计划，不落盘"
+    )
 
     doctor_parser = subparsers.add_parser(
         "doctor",

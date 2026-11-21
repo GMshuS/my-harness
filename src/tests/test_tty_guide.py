@@ -167,5 +167,85 @@ class TtyGuideTests(unittest.TestCase):
         self.assertIsNone(patched)
 
 
+class TemplateGuideTests(unittest.TestCase):
+    """模板引导：只补 args.template，不写 *-flow-state.json。"""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.workspace = Path(self.temp.name)
+        self.args = argparse.Namespace(
+            operation="init",
+            workspace=str(self.workspace),
+            template=None,
+        )
+
+    def make_template_error(self) -> DecisionRequired:
+        """构造 init 缺模板时的决策异常。
+
+        Returns:
+            带候选清单的 DecisionRequired。
+        """
+        return DecisionRequired(
+            "template_selection_required: prd,dev",
+            data={
+                "kind": "template",
+                "missing": ["prd", "dev"],
+                "candidates": {
+                    "prd": [
+                        {"name": "prd-standard", "version": "1.0", "path": "/t/p.md"}
+                    ],
+                    "dev": [
+                        {"name": "backend", "version": "2.0", "path": "/t/b.md"}
+                    ],
+                },
+                "project": str(self.workspace / "zmcpz-harness"),
+            },
+        )
+
+    def test_template_guide_does_not_write_flow_state(self) -> None:
+        output = TtyStream()
+
+        patched = tty_guide.guide(
+            self.make_template_error(),
+            self.args,
+            stdin=TtyStream("1\n1\n"),
+            stdout=output,
+        )
+
+        self.assertIsNotNone(patched)
+        assert patched is not None
+        self.assertEqual(
+            patched.template, ["prd:prd-standard@1.0", "dev:backend@2.0"]
+        )
+        self.assertIn("请选择", output.getvalue())
+        self.assertEqual(
+            sorted(
+                path.relative_to(self.workspace).as_posix()
+                for path in self.workspace.rglob("*")
+            ),
+            [],
+            "引导层只补参数，不得落盘任何文件（含 *-flow-state.json）",
+        )
+
+    def test_template_guide_appends_to_existing_selection(self) -> None:
+        self.args.template = ["test:null"]
+
+        patched = tty_guide.guide(
+            self.make_template_error(),
+            self.args,
+            stdin=TtyStream("\n\n"),
+            stdout=TtyStream(),
+        )
+
+        self.assertIsNotNone(patched)
+        assert patched is not None
+        self.assertEqual(
+            patched.template,
+            ["test:null", "prd:prd-standard@1.0", "dev:backend@2.0"],
+            "已有选择必须保留，空输入取首个候选",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

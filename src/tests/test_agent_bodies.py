@@ -348,5 +348,92 @@ class DevPlanBodyTests(unittest.TestCase):
         self.assertIn("不返回技术选型", summary, "返回摘要去掉方案字段")
 
 
+class PrdFlowContractTests(unittest.TestCase):
+    """prd-flow：第 0 步模板解析、知识库先查后问、SSOT 仅 git add prd.md。"""
+
+    def test_step_zero_template_and_knowledge_protocol(self) -> None:
+        body = read_body("prd-flow")
+
+        self.assertIn("第 0 步", body, "必须新增「第 0 步：模板解析」")
+        self.assertIn(
+            "zmcpz-harness templates --kind prd", body, "第 0 步必须调 templates 命令"
+        )
+        self.assertIn("--json", body, "第 0 步必须使用 JSON 输出以便解析")
+        self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
+        self.assertIn("candidates", body, "未命中时列候选让用户选一次")
+        self.assertIn("模板缺失", body, "effectivePath 缺失时必须回退最小骨架并提示")
+
+        self.assertIn("config resolve", body, "知识库协议必须经 config resolve 取来源")
+        self.assertIn("先查后问", body, "知识库检索必须先查后问")
+        self.assertIn("kb:", body, "知识引用必须用 kb:<id>/<路径> 形式")
+        self.assertIn("@v", body, "知识引用必须带版本号")
+        self.assertIn("知识库未覆盖", body, "未命中时必须明说知识库未覆盖")
+        self.assertIn("知识库查阅记录", body, "clarify.md 必须留知识库查阅记录小节")
+        self.assertIn("knowledge:", body, "prd.md frontmatter 增加可选 knowledge 字段")
+
+        self.assertIn("git add prd.md", body, "定稿后只 git add SSOT 文件")
+        self.assertIn("不 commit", body, "不自动提交")
+        self.assertIn("非 Git 仓库", body, "非 Git 仓库警告并跳过")
+
+    def test_prd_flow_removed_manual_template_scan(self) -> None:
+        body = read_body("prd-flow")
+        self.assertNotIn(
+            "templates/prd/*.md", body, "模板候选交由 templates 命令，正文不再手扫目录"
+        )
+
+
+class DevDesignContractTests(unittest.TestCase):
+    """dev-design：去掉 productSources，新增第 0 步与知识库协议，SSOT 只 git add。"""
+
+    def test_no_product_sources_and_step_zero_template(self) -> None:
+        body = read_body("dev-design")
+
+        self.assertNotIn(
+            "productSources", body, "产品依据改为用户显式给出的 prd.md 路径"
+        )
+        self.assertIn("用户显式给出的 `prd.md` 路径", body, "类型A 定位方式必须改写")
+
+        self.assertIn("第 0 步", body, "必须新增「第 0 步：模板解析」")
+        self.assertIn(
+            "zmcpz-harness templates --kind dev", body, "第 0 步必须调 templates 命令"
+        )
+        self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
+        self.assertIn("candidates", body, "未命中时列候选让用户选一次")
+
+        self.assertIn("config resolve", body, "知识库协议必须经 config resolve 取来源")
+        self.assertIn("先查后问", body, "知识库检索必须先查后问")
+        self.assertIn("kb:", body, "知识引用必须用 kb:<id>/<路径> 形式")
+        self.assertIn("@v", body, "知识引用必须带版本号")
+        self.assertIn("知识库未覆盖", body, "未命中时必须明说知识库未覆盖")
+
+        self.assertIn(
+            "git add $DOC_PATH/dev-design.md", body, "确认后只 git add SSOT 文件"
+        )
+        self.assertIn("不 commit", body, "不自动提交")
+        self.assertIn("非 Git 仓库", body, "非 Git 仓库警告并跳过")
+
+
+class DevTemplateContractTests(unittest.TestCase):
+    """模板侧守护：产物骨架不得引用已硬删的配置键 ``productSources``。"""
+
+    def test_templates_have_no_product_sources(self) -> None:
+        paths = sorted((SRC_DIR / "templates").glob("**/*.md"))
+        self.assertTrue(paths, "模板目录必须存在 .md 模板")
+        for path in paths:
+            with self.subTest(template=path.name):
+                content = path.read_text(encoding="utf-8")
+                self.assertNotIn(
+                    "productSources",
+                    content,
+                    path.name
+                    + " 不得引用已删除的 productSources（产品依据为用户显式给出的 prd.md 路径）",
+                )
+                self.assertNotIn(
+                    "prd:<id>",
+                    content,
+                    path.name + " 不得保留旧占位格式 prd:<id>（无 id 数据来源）",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

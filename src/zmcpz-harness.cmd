@@ -1,13 +1,16 @@
 @echo off
 rem zmcpz-harness CMD entry: locate the .venv interpreter, forward to scripts\harness.py.
-rem Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe -> py -3 / python + bootstrap.py.
+rem Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe (3.11+ with
+rem yaml/jsonschema; a half-broken venv falls through to bootstrap) -> py -3 / python +
+rem bootstrap.py. System interpreters only bootstrap, so their probe checks the version.
 rem ASCII only on purpose: a BOM-less UTF-8 batch file would be garbled in a GBK console.
 setlocal EnableExtensions
 set "SELF_DIR=%~dp0"
 set "SCRIPTS_DIR=%SELF_DIR%scripts"
 set "HARNESS_PY=%SCRIPTS_DIR%\harness.py"
 set "BOOTSTRAP_PY=%SCRIPTS_DIR%\bootstrap.py"
-set "PROBE=import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
+set "VERSION_PROBE=import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
+set "RUNTIME_PROBE=import sys, yaml, jsonschema; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
 set "PYCMD="
 set "PYARG="
 set "TARGET_PY=%HARNESS_PY%"
@@ -27,7 +30,7 @@ set "BASE_DIR=%HOME_ROOT%\.zmcpz-harness"
 set "VENV_PY=%BASE_DIR%\.venv\Scripts\python.exe"
 
 if exist "%VENV_PY%" (
-    "%VENV_PY%" -c "%PROBE%" >nul 2>nul
+    "%VENV_PY%" -c "%RUNTIME_PROBE%" >nul 2>nul
     if not errorlevel 1 (
         set "PYCMD=%VENV_PY%"
         set "PYARG="
@@ -54,7 +57,7 @@ exit /b %ERRORLEVEL%
 
 :probe
 if defined PYCMD goto :eof
-%1 %2 -c "%PROBE%" >nul 2>nul
+%1 %2 -c "%VERSION_PROBE%" >nul 2>nul
 if errorlevel 1 goto :eof
 set "PYCMD=%1"
 set "PYARG=%2"

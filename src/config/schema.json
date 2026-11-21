@@ -16,32 +16,11 @@
       "description": "来源标识，参与 config.local.yaml 的按 id 覆盖，因此限制为稳定字符集。",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
-    "productSource": {
-      "type": "object",
-      "description": "产品来源：需求记录所在仓库或本地目录。",
-      "required": [
-        "id",
-        "localPath"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/sourceId"
-        },
-        "repository": {
-          "$ref": "#/$defs/nonEmptyString"
-        },
-        "localPath": {
-          "$ref": "#/$defs/nonEmptyString"
-        }
-      }
-    },
     "knowledgeSource": {
       "type": "object",
-      "description": "知识来源：1..n 个知识库，entry 为相对 localPath 的入口文件，version 为整数版本号。",
+      "description": "知识来源：1..n 个知识库，entry 为相对 localPath 的入口文件，version 为整数版本号。localPath 为机器路径，通常由 config link 写入 config.local.yaml，故此处可选。",
       "required": [
         "id",
-        "localPath",
         "entry",
         "version"
       ],
@@ -112,7 +91,7 @@
     },
     "schemaFile": {
       "type": "object",
-      "description": "schema.yaml：模板选择 + 目录声明 + 业务参数，项目内共享并入库。",
+      "description": "schema.yaml：模板选择 + 业务参数，项目内共享并入库。",
       "required": [
         "version"
       ],
@@ -149,19 +128,6 @@
             }
           }
         },
-        "layout": {
-          "type": "object",
-          "description": "目录声明：需求档案目录与知识库目录（相对项目根）。",
-          "additionalProperties": false,
-          "properties": {
-            "requirements": {
-              "$ref": "#/$defs/nonEmptyString"
-            },
-            "knowledge": {
-              "$ref": "#/$defs/nonEmptyString"
-            }
-          }
-        },
         "params": {
           "$ref": "#/$defs/params"
         }
@@ -169,7 +135,7 @@
     },
     "configFile": {
       "type": "object",
-      "description": "config.yaml：外部来源定义，项目内共享并入库。",
+      "description": "config.yaml：知识来源定义，项目内共享并入库。",
       "required": [
         "version"
       ],
@@ -177,12 +143,6 @@
       "properties": {
         "version": {
           "const": 1
-        },
-        "productSources": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/productSource"
-          }
         },
         "knowledgeSources": {
           "type": "array",
@@ -199,12 +159,6 @@
       "properties": {
         "version": {
           "const": 1
-        },
-        "productSources": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/localSourceOverride"
-          }
         },
         "knowledgeSources": {
           "type": "array",

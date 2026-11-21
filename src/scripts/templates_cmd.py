@@ -1,13 +1,16 @@
-"""模板查询命令：按 flow > project > global 优先级解析模板有效值与候选。
+"""模板查询命令：按 project > global 优先级解析模板有效值、候选与命中路径。
 
 数据口径（plan 功能 E）：
 - ``schema.yaml.templates`` 为项目级默认，由 init 写入；本模块只读，不写项目配置；
-- ``flow-state`` 为单次流程锁定值，由 ``flow_state`` 模块写一次、后续只读；本模块
-  读取或接收 ``flow_choice`` 锁定值，优先级最高；
+- 发布包 ``templates/<类别>/`` 为全局模板库；仅当候选唯一且项目未声明时生效；
+- 不再读取 flow-state：单次流程的模板选择由 agent 正文「第 0 步解析一次并全文
+  加载」约束，工具层只做无状态解析；
 - ``test`` 类别恒为「已预留、当前无模板」：不列候选、不读项目声明、绝不写
   ``schema.yaml.templates.test``。
 
-候选元信息复用 init 的模板扫描，保证 init 与 templates 看到同一份模板库。
+``effectivePath`` 为命中模板的绝对路径（找不到对应候选时为 null，并在
+``warnings`` 说明），供 agent 正文直接全文加载；候选元信息复用 init 的模板
+扫描，保证 init 与 templates 看到同一份模板库。
 """
 
 from __future__ import annotations
@@ -16,26 +19,24 @@ import re
 from pathlib import Path
 from typing import Any
 
-import flow_state
 from common import Blocked
 
 TEMPLATE_KINDS = ("prd", "dev", "test")
 SELECTABLE_KINDS = ("prd", "dev")
 
-SOURCE_FLOW = "flow"
 SOURCE_PROJECT = "project"
 SOURCE_GLOBAL = "global"
 SOURCE_NONE = "none"
 
 PROJECT_DIR_NAME = "zmcpz-harness"
 SCHEMA_TARGET = "schema.yaml"
-TEMPLATES_DIR_NAME = "templates"
 
 TEMPLATES_HEADER = re.compile(r"^(?P<indent>[ \t]*)templates:[ \t]*$")
 TEMPLATE_ENTRY = re.compile(
     r"^(?P<indent>[ \t]*)(?P<key>prd|dev|test):[ \t]*(?P<value>.*?)[ \t]*$"
 )
 NULL_TOKENS = frozenset({"", "null", "~"})
+WARNING_PATH_UNRESOLVED = "template_path_unresolved: "
 
 
 def _project_templates(workspace: Path) -> dict[str, str | None]:
@@ -95,7 +96,7 @@ def _candidates(package: Path, kind: str) -> list[dict[str, str]]:
         kind: 模板类别（``prd`` / ``dev``）。
 
     Returns:
-        候选元信息列表（按模板文件名排序）。
+        候选元信息列表（按模板文件名排序，含绝对路径 ``path``）。
 
     Raises:
         Blocked: 模板 frontmatter 非法。
@@ -106,45 +107,68 @@ def _candidates(package: Path, kind: str) -> list[dict[str, str]]:
     return init._template_candidates(Path(package))[kind]
 
 
-def query(
-    kind: str,
-    workspace: Path,
-    package: Path,
-    flow_choice: str | None = None,
-    *,
-    flow_state_dir: Path | str | None = None,
-) -> dict[str, Any]:
-    """按 flow > project > global 优先级解析模板查询结果。
+def _reserved_result(kind: str) -> dict[str, Any]:
+    """构造已预留类别的空结果（test 类别当前无模板）。
+
+    Args:
+        kind: 模板类别。
+
+    Returns:
+        含 ``reserved=True`` 的空结果。
+    """
+    return {
+        "kind": kind,
+        "effective": None,
+        "source": SOURCE_NONE,
+        "effectivePath": None,
+        "candidates": [],
+        "unique": False,
+        "warnings": [],
+        "reserved": True,
+    }
+
+
+def _effective_path(
+    effective: str | None, candidates: list[dict[str, str]]
+) -> str | None:
+    """按 ``名称@版本`` 从候选里反查模板绝对路径。
+
+    Args:
+        effective: 已定出的有效模板值。
+        candidates: 候选元信息列表。
+
+    Returns:
+        命中候选的绝对路径；未定出有效值或无匹配候选时为 None。
+    """
+    if not effective:
+        return None
+    for candidate in candidates:
+        if candidate["name"] + "@" + candidate["version"] == effective:
+            return str(candidate["path"])
+    return None
+
+
+def query(kind: str, workspace: Path, package: Path) -> dict[str, Any]:
+    """按 project > global 优先级解析模板查询结果。
 
     Args:
         kind: 模板类别，取 ``prd`` / ``dev`` / ``test``。
         workspace: 项目工作区根目录。
         package: 发布包根目录（提供模板库）。
-        flow_choice: 显式给定的 flow-state 锁定值；为空时自动读取该流程的锁定文件。
-        flow_state_dir: 锁定文件所在目录；缺省为 ``<workspace>/zmcpz-harness``。
 
     Returns:
-        ``{kind, effective, source, candidates, unique}``；test 类别附
-        ``reserved=True`` 且候选为空。
+        ``{kind, effective, source, effectivePath, candidates, unique, warnings}``；
+        test 类别附 ``reserved=True`` 且候选为空；无法反查路径时
+        ``effectivePath`` 为 ``None`` 并在 ``warnings`` 说明。
 
     Raises:
-        Blocked: 类别未知、项目级模板声明非法或锁定文件损坏。
+        Blocked: 类别未知或项目级模板声明非法。
     """
     if kind not in TEMPLATE_KINDS:
         raise Blocked("unknown_template_kind: " + str(kind))
     if kind not in SELECTABLE_KINDS:
-        return {
-            "kind": kind,
-            "effective": None,
-            "source": SOURCE_NONE,
-            "candidates": [],
-            "unique": False,
-            "reserved": True,
-        }
+        return _reserved_result(kind)
 
-    # flow-state 只在 dev / prd 两个流程有意义；显式 flow_choice 优先于文件内容。
-    if flow_choice is None and kind in flow_state.FLOW_STATES:
-        flow_choice = flow_state.read(workspace, kind, doc_path=flow_state_dir)
     candidates = _candidates(package, kind)
     unique = len(candidates) == 1
     effective: str | None = None
@@ -157,13 +181,16 @@ def query(
     if project_value is not None:
         effective = project_value
         source = SOURCE_PROJECT
-    if flow_choice:
-        effective = flow_choice
-        source = SOURCE_FLOW
+    effective_path = _effective_path(effective, candidates)
+    warnings: list[str] = []
+    if effective is not None and effective_path is None:
+        warnings.append(WARNING_PATH_UNRESOLVED + kind + ":" + effective)
     return {
         "kind": kind,
         "effective": effective,
         "source": source,
+        "effectivePath": effective_path,
         "candidates": candidates,
         "unique": unique,
+        "warnings": warnings,
     }

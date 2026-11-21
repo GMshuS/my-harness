@@ -1,10 +1,13 @@
 """读取并合并项目级配置，校验格式，解析来源路径并注入业务参数缺省值。
 
-调用：由 ``harness.py`` 的 ``config resolve`` 调用；init 与 doctor 复用同一实现。
+调用：由 ``harness.py`` 的 ``config resolve`` / ``config link`` 调用；init 与
+      doctor 复用同一实现。
 输入：``<工作区>/zmcpz-harness/`` 下的 schema.yaml、config.yaml、config.local.yaml，
       以及发布包的 ``config/schema.json``（JSON Schema，按 ``$defs`` 逐文件校验）。
 输出：``resolve(workspace)`` 返回
-      ``{config, effectiveParams, fieldSources, configDigest}``。
+      ``{config, effectiveParams, fieldSources, configDigest}``；
+      ``link(workspace, ...)`` 返回
+      ``{written, path, sources, dryRun}``。
 
 规则：
     1. config.yaml 缺失即 ``Blocked('missing_config')``；schema.yaml 与
@@ -15,7 +18,8 @@
     4. 相对路径以声明它的配置文件所在目录解析（``localPath`` 输出为绝对路径）。
     5. ``schema.yaml.params`` 覆盖 ``DEFAULT_PARAMS``，得到 4 个业务参数的最终值。
 
-副作用：只读，不写任何文件，不联网，不校验来源可达性（那是 doctor 的职责）。
+副作用：``resolve`` / ``doctor`` 只读；``link`` 只写 ``config.local.yaml``，不联网、
+      不 clone 仓库；来源可达性由 doctor 负责。
 依赖：PyYAML 与 jsonschema 均由基地 .venv 提供，仅在使用时延迟导入。
 """
 
@@ -23,12 +27,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from common import Blocked, sha
+from common import Blocked, save, sha
 
 if TYPE_CHECKING:
     import yaml
@@ -58,8 +64,16 @@ DEFAULT_PARAMS: dict[str, int] = {
     "BATCH_MIN_LOC": 100,
 }
 
-SOURCE_KEYS = ("productSources", "knowledgeSources")
+SOURCE_KEYS = ("knowledgeSources",)
 PATH_FIELDS = ("localPath",)
+
+# config link 的逐条状态：写入 / 存量保留 / 跳过（无输入或路径不可用）。
+LINK_STATUS_WRITTEN = "written"
+LINK_STATUS_KEPT = "kept"
+LINK_STATUS_SKIPPED = "skipped"
+# 个人文件里存在、但 config.yaml 未声明的条目：原样保留并在摘要中明示。
+REASON_UNDECLARED_ID = "undeclared_id"
+LINK_HEADER = "# 个人本机路径：由 zmcpz-harness config link 写入（不入库）。\n"
 
 
 def _unique_mapping(
@@ -329,22 +343,32 @@ def resolve(
 
 
 def source_issues(config: dict[str, Any]) -> list[str]:
-    """列出来源路径不存在的问题（供 doctor 只读检查）。
+    """列出来源路径与入口文件的问题（供 doctor 只读检查）。
+
+    三态判定：无 ``localPath`` → ``missing_local_path``；目录不可达 →
+    ``missing_source_path``；``entry`` 文件不存在 → ``missing_entry``。
 
     Args:
         config: resolve 得到的有效配置（路径已解析为绝对路径）。
 
     Returns:
-        ``["missing_source_path: <列表>.<id>", ...]``；空列表表示来源路径齐备。
+        ``["<代码>: <列表>.<id>", ...]``；空列表表示来源路径与入口齐备。
     """
     issues: list[str] = []
     for key in SOURCE_KEYS:
         for source in config.get(key) or []:
+            identifier = key + "." + str(source.get("id"))
             local_path = source.get("localPath")
-            if not local_path or not Path(str(local_path)).is_dir():
-                issues.append(
-                    "missing_source_path: " + key + "." + str(source.get("id"))
-                )
+            if not local_path:
+                issues.append(ISSUE_MISSING_LOCAL_PATH + ": " + identifier)
+                continue
+            root = Path(str(local_path))
+            if not root.is_dir():
+                issues.append(ISSUE_MISSING_SOURCE + ": " + identifier)
+                continue
+            entry = source.get("entry")
+            if entry and not (root / str(entry)).is_file():
+                issues.append(ISSUE_MISSING_ENTRY + ": " + identifier)
     return issues
 
 
@@ -373,6 +397,301 @@ def knowledge_version_issues(
         for identifier, version in before.items()
         if after.get(identifier) != version
     ]
+
+
+def link(
+    workspace: Path | str,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+    interactive: bool | None = None,
+) -> dict[str, Any]:
+    """把知识来源的本机路径写入 ``config.local.yaml``（不入库）。
+
+    规则（见 plan §功能C）：
+        1. 读 ``config.yaml`` 的 ``knowledgeSources[]`` 并校验形状；
+        2. ``--force`` 时按 ``config.yaml`` 已声明的 ``localPath`` 补齐，不询问；
+        3. TTY 且未 ``--force`` 时逐条询问（空输入=跳过）；
+        4. 非 TTY 且未 ``--force`` 时全部记 ``skipped``，不写文件；
+        5. 只写「目录存在 + ``entry`` 文件存在」的路径，且只允许覆盖已声明 id；
+        6. 个人文件里 ``config.yaml`` 未声明的存量条目原样保留（摘要记 ``kept``），
+           不静默删除用户的个人配置。
+
+    Args:
+        workspace: 项目工作区路径（提供 ``zmcpz-harness/`` 配置）。
+        force: 按 ``config.yaml`` 声明的 ``localPath`` 补齐，不进入询问。
+        dry_run: 只计算写入计划，不落盘。
+        interactive: 是否进入询问；为 None 时按 TTY 与渲染模式自动判定。
+
+    Returns:
+        ``{written, path, sources: [{id, localPath, status}], dryRun}``；
+        ``status`` 取 ``written`` / ``kept`` / ``skipped``，跳过项附 ``reason``；
+        个人文件里 ``config.yaml`` 未声明的存量条目以 ``kept`` + ``undeclared_id``
+        原样保留并同列在 ``sources`` 中。
+
+    Raises:
+        Blocked: 缺 config.yaml、配置形状非法、出现重复 id。
+        OSError: 读取或写入文件失败。
+    """
+    document = load_schema_document()
+    root = project_dir(workspace)
+    config_file = root / CONFIG_NAME
+    if not config_file.is_file():
+        raise Blocked("missing_config: " + str(config_file))
+    declared = load_yaml(config_file)
+    validate(CONFIG_NAME, declared, document)
+    _check_duplicate_ids(declared, CONFIG_NAME)
+    _resolve_paths(declared, config_file, {})
+    local_file = root / LOCAL_NAME
+    existing = _existing_local_paths(local_file, document)
+    if interactive is None:
+        interactive = _stdin_interactive()
+    sources = list(declared.get("knowledgeSources") or [])
+    if force or interactive:
+        entries = [
+            _link_entry(source, existing, force=force, interactive=interactive)
+            for source in sources
+        ]
+    else:
+        entries = [_skipped_entry(source, existing) for source in sources]
+    # 个人文件里 config.yaml 未声明的条目原样保留（不静默裁掉用户的本机配置），
+    # 并在摘要中以 kept + undeclared_id 明示。
+    entries.extend(_undeclared_entries(sources, existing))
+    payload = _local_document(declared, entries)
+    written = False
+    if not dry_run and any(item["status"] == LINK_STATUS_WRITTEN for item in entries):
+        validate(LOCAL_NAME, payload, document)
+        save(local_file, _render_local(payload))
+        written = True
+    return {
+        "written": written,
+        "path": str(local_file),
+        "sources": entries,
+        "dryRun": dry_run,
+    }
+
+
+def _existing_local_paths(
+    local_file: Path, document: dict[str, Any]
+) -> dict[str, str]:
+    """读取已写入的 ``config.local.yaml``，按 id 取本机绝对路径。
+
+    Args:
+        local_file: ``config.local.yaml`` 路径。
+        document: 已加载的 JSON Schema 文档。
+
+    Returns:
+        ``{id: localPath 绝对路径}``；文件缺失或条目缺路径时不含该键。
+
+    Raises:
+        Blocked: 文件内容不符合 ``configLocalFile`` 片段。
+        OSError: 文件存在但不可读。
+    """
+    if not local_file.is_file():
+        return {}
+    value = load_yaml(local_file)
+    validate(LOCAL_NAME, value, document)
+    _resolve_paths(value, local_file, {})
+    return {
+        str(item.get("id")): str(item["localPath"])
+        for item in value.get("knowledgeSources") or []
+        if item.get("localPath")
+    }
+
+
+def _stdin_interactive() -> bool:
+    """按当前终端与渲染模式判断是否可进入询问。
+
+    Returns:
+        输出为 human 且 stdin 为终端时返回 True。
+    """
+    import tty_guide  # 延迟导入：与本模块同为纯标准库依赖，避免顶层耦合
+
+    return tty_guide.can_guide(
+        mode="auto", env=os.environ, stdin=sys.stdin, stdout=sys.stdout
+    )
+
+
+def _skipped_entry(
+    source: dict[str, Any], existing: dict[str, str]
+) -> dict[str, Any]:
+    """构造「本轮不询问、不写入」的条目（保留存量路径信息）。
+
+    Args:
+        source: ``config.yaml`` 中的一条知识来源。
+        existing: 已写入的本机路径（按 id）。
+
+    Returns:
+        ``{id, localPath, status, reason?}``；无存量路径时附 ``reason``。
+    """
+    identifier = str(source.get("id"))
+    saved = existing.get(identifier)
+    entry: dict[str, Any] = {
+        "id": identifier,
+        "localPath": saved,
+        "status": LINK_STATUS_SKIPPED,
+    }
+    if saved is None:
+        entry["reason"] = ISSUE_MISSING_LOCAL_PATH
+    return entry
+
+
+def _link_entry(
+    source: dict[str, Any],
+    existing: dict[str, str],
+    *,
+    force: bool,
+    interactive: bool,
+) -> dict[str, Any]:
+    """为一条知识来源决定本机路径与写入状态。
+
+    Args:
+        source: ``config.yaml`` 中的一条知识来源。
+        existing: 已写入的本机路径（按 id）。
+        force: 是否按 ``config.yaml`` 声明的 ``localPath`` 补齐。
+        interactive: 是否允许询问用户。
+
+    Returns:
+        ``{id, localPath, status, reason?}``；路径不可用时保留存量并记 ``skipped``。
+    """
+    identifier = str(source.get("id"))
+    saved = existing.get(identifier)
+    requested = _requested_path(source, force=force, interactive=interactive)
+    if requested is None:
+        if saved is not None:
+            return {
+                "id": identifier,
+                "localPath": saved,
+                "status": LINK_STATUS_KEPT,
+            }
+        return _skipped_entry(source, existing)
+    reason = _path_reason(source, requested)
+    if reason is not None:
+        entry: dict[str, Any] = {
+            "id": identifier,
+            "localPath": saved,
+            "status": LINK_STATUS_SKIPPED,
+            "reason": reason,
+        }
+        return entry
+    status = (
+        LINK_STATUS_KEPT
+        if saved is not None and Path(saved) == Path(requested)
+        else LINK_STATUS_WRITTEN
+    )
+    return {"id": identifier, "localPath": requested, "status": status}
+
+
+def _requested_path(
+    source: dict[str, Any], *, force: bool, interactive: bool
+) -> str | None:
+    """按 ``--force`` 或询问结果取本条来源的候选本机路径。
+
+    Args:
+        source: ``config.yaml`` 中的一条知识来源。
+        force: 是否按声明值补齐（不询问）。
+        interactive: 是否允许询问用户。
+
+    Returns:
+        绝对路径文本；无可用输入时返回 None。
+    """
+    if force:
+        declared = source.get("localPath")
+        return str(declared) if declared else None
+    if not interactive:
+        return None
+    prompt = "知识库「" + str(source.get("id")) + "」本机路径（回车跳过）："
+    answer = input(prompt).strip()
+    if not answer:
+        return None
+    return str(Path(answer).expanduser().resolve())
+
+
+def _path_reason(source: dict[str, Any], local_path: str) -> str | None:
+    """校验候选路径的目录与入口文件，返回问题代码。
+
+    Args:
+        source: ``config.yaml`` 中的一条知识来源。
+        local_path: 候选本机路径（绝对路径）。
+
+    Returns:
+        ``missing_source_path`` / ``missing_entry``；可用时返回 None。
+    """
+    root = Path(local_path)
+    if not root.is_dir():
+        return ISSUE_MISSING_SOURCE
+    entry = source.get("entry")
+    if entry and not (root / str(entry)).is_file():
+        return ISSUE_MISSING_ENTRY
+    return None
+
+
+def _undeclared_entries(
+    sources: list[dict[str, Any]], existing: dict[str, str]
+) -> list[dict[str, Any]]:
+    """列出个人文件里存在、但 ``config.yaml`` 未声明的条目。
+
+    这些条目属于用户个人配置（不入库），重写文件时必须原样保留，
+    否则 ``_render_local`` 的整份覆盖会静默删掉它们。
+
+    Args:
+        sources: ``config.yaml`` 中的知识来源列表（提供已声明 id）。
+        existing: 已写入的本机路径（按 id）。
+
+    Returns:
+        ``[{id, localPath, status, reason}]``；无未声明条目时为空列表。
+    """
+    declared = {str(source.get("id")) for source in sources}
+    return [
+        {
+            "id": identifier,
+            "localPath": path,
+            "status": LINK_STATUS_KEPT,
+            "reason": REASON_UNDECLARED_ID,
+        }
+        for identifier, path in existing.items()
+        if identifier not in declared
+    ]
+
+
+def _local_document(
+    declared: dict[str, Any], entries: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """按条目结果组装 ``config.local.yaml`` 内容（只保留有路径的条目）。
+
+    Args:
+        declared: ``config.yaml`` 内容（提供 version）。
+        entries: 逐条链接结果；含未声明但需保留的存量条目。
+
+    Returns:
+        待写入的 ``configLocalFile`` 形状字典。
+    """
+    payload: dict[str, Any] = {}
+    if declared.get("version") is not None:
+        payload["version"] = declared["version"]
+    payload["knowledgeSources"] = [
+        {"id": item["id"], "localPath": item["localPath"]}
+        for item in entries
+        if item.get("localPath")
+    ]
+    return payload
+
+
+def _render_local(payload: dict[str, Any]) -> str:
+    """把个人配置渲染为带说明头的 YAML 文本。
+
+    Args:
+        payload: 已校验的 ``configLocalFile`` 内容。
+
+    Returns:
+        UTF-8 YAML 文本（含一行注释头）。
+    """
+    import yaml  # 延迟导入：仅在真正写文件时需要
+
+    body = yaml.safe_dump(
+        payload, allow_unicode=True, sort_keys=False, default_flow_style=False
+    )
+    return LINK_HEADER + body
 
 
 def _read_sources(
@@ -517,19 +836,83 @@ def _resolve_paths(
                     origins[key + "." + source["id"] + "." + field] = str(file)
 
 
-# doctor 检查项代码：与 plan §功能G 数据模型一致，issues[] 以这些代码为前缀。
+# doctor 检查项代码：与 plan §功能A / §功能C 数据模型一致，issues[] 以这些代码为前缀。
 ISSUE_MISSING_MANIFEST = "missing_installation_manifest"
-ISSUE_VERSION_MISMATCH = "version_mismatch"
 ISSUE_HASH_MISMATCH = "manifest_hash_mismatch"
 ISSUE_UNPARSABLE_AGENT = "unparsable_agent_file"
 ISSUE_MISSING_SOURCE = "missing_source_path"
+ISSUE_MISSING_LOCAL_PATH = "missing_local_path"
+ISSUE_MISSING_ENTRY = "missing_entry"
 ISSUE_KB_VERSION = "kb_version_mismatch"
-ISSUE_MISSING_SCRIPTS = "missing_scripts_dir"
+ISSUE_MISSING_VENV = "missing_venv"
+
+# 非阻断告警代码：进 warnings[]，不参与 doctor 的阻断判定。
+WARNING_NESTED_AGENT = "nested_agent_path"
 
 # 成品文件反向解析：md 检查 frontmatter 为映射，toml 走标准库 tomllib。
 MD_FRONTMATTER = re.compile(
     r"\A---[ \t]*\r?\n(?P<body>.*?)\r?\n---(?:[ \t]*\r?\n|\Z)", re.DOTALL
 )
+
+
+def _nested_agent_warnings(base: Path, manifest: dict[str, Any]) -> list[str]:
+    """列出嵌套在发现目录子目录下的成品路径（非阻断告警）。
+
+    OpenCode V2 由文件路径推导 agent ID：成品直接放在发现目录下才是单段 ID，
+    落在子目录会被当成 ``目录/名称`` 形式的多段 ID。这里只报告不阻断。
+
+    Args:
+        base: 用户级基地目录（用于定位工具发现目录的用户根）。
+        manifest: 归属清单（读取 ``assembly`` 段）。
+
+    Returns:
+        ``["nested_agent_path: <路径>", ...]``；无法读取某工具 manifest 时跳过该工具。
+    """
+    assembly = manifest.get("assembly") or {}
+    if not assembly:
+        return []
+    try:
+        import adapters  # 延迟导入：manifest 解析依赖 PyYAML
+        import installation  # 延迟导入：工具发现目录的用户根与安装口径一致
+    except ImportError:
+        return []
+    tool_root = installation.tool_home()
+    warnings: list[str] = []
+    for tool, agents in assembly.items():
+        try:
+            tool_manifest = adapters.read_manifest(adapters.manifest_path(str(tool)))
+            directory = adapters.discovery_dir(tool_manifest, "user", tool_root)
+        except (Blocked, OSError, ValueError):
+            continue
+        for info in (agents or {}).values():
+            path = Path(str(info.get("path")))
+            if not path.is_absolute():
+                path = base / path
+            try:
+                relative = path.resolve().relative_to(directory.resolve())
+            except (OSError, ValueError):
+                continue
+            if len(relative.parts) > 1:
+                warnings.append(
+                    WARNING_NESTED_AGENT + ": " + _display_path(path, tool_root)
+                )
+    return warnings
+
+
+def _display_path(path: Path, home: Path) -> str:
+    """把路径渲染成用户可读形式（位于用户根下时以 ``~/`` 开头）。
+
+    Args:
+        path: 待渲染的路径。
+        home: 工具发现目录的用户根。
+
+    Returns:
+        相对用户根的 ``~/...`` 文本；根外路径原样返回。
+    """
+    try:
+        return "~/" + path.resolve().relative_to(home.resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(path)
 
 
 def doctor(
@@ -539,16 +922,19 @@ def doctor(
 ) -> dict[str, Any]:
     """只读检查安装完整性与配置一致性，汇总问题清单（不写任何文件）。
 
-    检查项（见 plan §功能G）：
-        1. 基地 ``VERSION`` 与 ``manifest.json.version`` 一致（``version_mismatch``）；
-        2. 基地 ``scripts/harness.py`` 与 ``.venv/`` 存在（``missing_scripts_dir``）；
-        3. 归属清单文件哈希一致（``manifest_hash_mismatch``，口径复用 installation.hash_issues）；
-        4. 发现目录成品文件可被反向解析（``unparsable_agent_file``）；
-        5. 配置的来源路径可达（``missing_source_path``，复用 source_issues）；
-        6. 知识库版本与 config.local 覆盖后一致（``kb_version_mismatch``，复用
+    检查项（见 plan §功能A / §功能C）：
+        1. 基地 ``.venv/`` 存在（``missing_venv``）；
+        2. 归属清单登记的成品哈希一致（``manifest_hash_mismatch``，口径复用
+           installation.hash_issues）；
+        3. 发现目录成品文件可被反向解析（``unparsable_agent_file``）；
+        4. 配置的来源路径可达（``missing_source_path``）与入口文件存在
+           （``missing_entry``），未声明 ``localPath`` 记 ``missing_local_path``；
+        5. 知识库版本与 config.local 覆盖后一致（``kb_version_mismatch``，复用
            knowledge_version_issues）；
-        7. 归属清单缺失（``missing_installation_manifest``）。
+        6. 归属清单缺失（``missing_installation_manifest``）。
     ``hostRuntimeVerified`` 恒为 False：不实际驱动工具加载，仅列入报告不阻断。
+    成品路径嵌套在发现目录子目录下时记入非阻断的 ``warnings[]``（``nested_agent_path``），
+    因为 OpenCode V2 会把子目录路径当作嵌套 agent ID。
 
     Args:
         workspace: 项目工作区路径（提供 ``zmcpz-harness/`` 配置）。
@@ -556,8 +942,8 @@ def doctor(
         schema_document: JSON Schema 文件路径；为空时取发布包 ``config/schema.json``。
 
     Returns:
-        ``{workspace, base, configDigest, hostRuntimeVerified, issues}``；``issues`` 为
-        ``["<代码>: <明细>", ...]``，空列表表示全部检查通过。
+        ``{workspace, base, configDigest, hostRuntimeVerified, issues, warnings}``；
+        ``issues`` / ``warnings`` 均为 ``["<代码>: <明细>", ...]``，空列表表示无问题。
 
     Raises:
         Blocked: 配置本身无法解析（如缺 config.yaml 或重复键），由调用方决定如何呈现。
@@ -577,7 +963,13 @@ def doctor(
         _check_base_layout(resolved_base, manifest, issues)
         _check_agents(resolved_base, manifest, issues)
         resolved = resolve(workspace, schema_document)
-        return _doctor_report(workspace, resolved_base, resolved, issues)
+        return _doctor_report(
+            workspace,
+            resolved_base,
+            resolved,
+            issues,
+            _nested_agent_warnings(resolved_base, manifest),
+        )
 
     _check_base_layout(resolved_base, manifest, issues)
     _check_agents(resolved_base, manifest, issues)
@@ -586,42 +978,31 @@ def doctor(
     issues.extend(source_issues(resolved["config"]))
     declared = _read_declared_config(workspace, schema_document)
     issues.extend(knowledge_version_issues(declared, resolved["config"]))
-    return _doctor_report(workspace, resolved_base, resolved, issues)
+    return _doctor_report(
+        workspace,
+        resolved_base,
+        resolved,
+        issues,
+        _nested_agent_warnings(resolved_base, manifest),
+    )
 
 
 def _check_base_layout(
     base: Path, manifest: dict[str, Any], issues: list[str]
 ) -> None:
-    """检查基地 VERSION 一致性、实现目录与归属哈希。
+    """检查基地运行环境（.venv）与归属成品哈希。
 
     Args:
         base: 用户级基地目录。
         manifest: 归属清单（可能为空）。
         issues: 问题清单，原地追加。
     """
+    import bootstrap  # 延迟导入：纯标准库，口径与运行时定位一致
     import installation  # 延迟导入：基地布局常量来自 installation
 
-    version_file = base / installation.VERSION_NAME
-    base_version = (
-        version_file.read_text(encoding="utf-8-sig").strip()
-        if version_file.is_file()
-        else None
-    )
-    manifest_version = manifest.get("version")
-    if manifest_version is not None and base_version != manifest_version:
-        issues.append(
-            ISSUE_VERSION_MISMATCH + ": base=" + str(base_version) + ", manifest="
-            + str(manifest_version)
-        )
-
-    scripts = base / installation.SCRIPTS_DIR_NAME
-    harness = scripts / installation.HARNESS_MODULE
-    # 运行依赖由基地 .venv 提供（D13 / F-5）。
-    import bootstrap  # 延迟导入：纯标准库，口径与运行时定位一致
-
-    venv = bootstrap.venv_dir(base)
-    if not harness.is_file() or not venv.is_dir():
-        issues.append(ISSUE_MISSING_SCRIPTS + ": " + str(scripts))
+    # 基地只存状态：运行依赖由基地 .venv 提供（D13 / F-5）。
+    if not bootstrap.venv_dir(base).is_dir():
+        issues.append(ISSUE_MISSING_VENV + ": " + str(base))
 
     for mismatch in installation.hash_issues(base, manifest):
         issues.append(ISSUE_HASH_MISMATCH + ": " + mismatch["label"])
@@ -701,6 +1082,7 @@ def _doctor_report(
     base: Path,
     resolved: dict[str, Any],
     issues: list[str],
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """组装 doctor 报告。
 
@@ -709,6 +1091,7 @@ def _doctor_report(
         base: 用户级基地目录。
         resolved: ``resolve`` 的四键结果。
         issues: 问题清单。
+        warnings: 非阻断告警清单；为空时输出空列表。
 
     Returns:
         doctor 报告字典（``hostRuntimeVerified`` 恒为 False）。
@@ -720,4 +1103,5 @@ def _doctor_report(
         "effectiveParams": resolved["effectiveParams"],
         "hostRuntimeVerified": False,
         "issues": issues,
+        "warnings": list(warnings or []),
     }

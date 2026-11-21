@@ -105,10 +105,8 @@ class WriteCommandBase(unittest.TestCase):
         )
 
     def _version(self) -> str:
-        """读取基地 VERSION 文本。"""
-        return (self.base / installation.VERSION_NAME).read_text(
-            encoding="utf-8-sig"
-        ).strip()
+        """读取归属清单记录的版本（基地不再保存 VERSION 文件）。"""
+        return str(self.manifest().get("version"))
 
     def latest_backup(self) -> Path:
         """返回最近一次备份目录。"""
@@ -190,6 +188,24 @@ class UpdateTests(WriteCommandBase):
                 )
         self.assertIn("missing_installation_manifest", str(blocked.exception))
 
+    def test_update_accepts_manifest_without_files_section(self) -> None:
+        manifest = self.manifest()
+        self.assertNotIn("files", manifest, "新清单只登记 assembly")
+        newer = build_package(self.root / "v2f", version=NEXT_VERSION_TEXT)
+
+        result = installation.update(
+            installation.InstallRequest(package=newer, tools=TOOLS)
+        )
+
+        self.assertEqual(result["mode"], "update")
+        self.assertEqual(result["previousVersion"], VERSION_TEXT)
+        self.assertEqual(result["version"], NEXT_VERSION_TEXT)
+        self.assertEqual(self.manifest()["version"], NEXT_VERSION_TEXT)
+        self.assertFalse(
+            (self.base / installation.VERSION_NAME).exists(),
+            "update 不得再向基地落盘 VERSION",
+        )
+
     def test_update_rejects_running_from_base_itself(self) -> None:
         # 把发布包指成基地本身，update 应识别「自己更新自己」并阻断。
         with self.assertRaises(Blocked) as blocked:
@@ -246,7 +262,11 @@ class UninstallTests(WriteCommandBase):
         self.assertFalse(target.exists())
         self.assertFalse((self.base / installation.MANIFEST_NAME).exists())
         self.assertIn("codex/dev-code", result["removed"]["agents"])
-        self.assertIn("VERSION", result["removed"]["files"])
+        self.assertEqual(
+            result["removed"]["files"],
+            [],
+            "归属清单只登记成品，基地代码副本不在卸载范围内",
+        )
         self.assertEqual(
             [
                 item["status"]
@@ -256,19 +276,23 @@ class UninstallTests(WriteCommandBase):
             ["remove"],
         )
 
-    def test_full_uninstall_removes_venv_keeps_logs(self) -> None:
+    def test_full_uninstall_keeps_venv_and_logs(self) -> None:
         venv, log_file = self.create_runtime_dirs()
 
         result = installation.uninstall(installation.UninstallRequest())
 
         self.assertTrue(result["full"])
-        self.assertTrue(result["venv"]["removed"])
-        self.assertFalse(venv.exists(), "全量卸载必须删除基地 .venv")
+        self.assertFalse(result["venv"]["removed"], "全量卸载不再删除 .venv")
+        self.assertTrue(venv.exists(), "全量卸载必须保留基地 .venv 以便重装复用")
+        self.assertEqual(
+            Path(result["venv"]["path"]),
+            venv,
+        )
         self.assertTrue(log_file.exists(), "logs/ 必须保留以便卸载后追溯")
         self.assertTrue(result["logsKept"])
-        self.assertIn("重新 install", result["hint"])
+        self.assertIn(".venv", result["hint"])
         human = render.human_summary("uninstall", "passed", [], result)
-        self.assertIn("重新 install", human)
+        self.assertIn(".venv", human)
 
     def test_partial_uninstall_keeps_venv(self) -> None:
         venv, log_file = self.create_runtime_dirs()
@@ -329,6 +353,17 @@ class UninstallTests(WriteCommandBase):
         self.assertTrue(target.exists())
         self.assertTrue((self.base / installation.MANIFEST_NAME).exists())
 
+    def test_uninstall_dry_run_reports_preserved_runtime(self) -> None:
+        venv, _log_file = self.create_runtime_dirs()
+
+        result = installation.uninstall(installation.UninstallRequest(dry_run=True))
+
+        self.assertFalse(result["venv"]["removed"], "预览阶段须可见 .venv 保留语义")
+        self.assertEqual(Path(result["venv"]["path"]), venv)
+        self.assertTrue(result["logsKept"], "预览阶段须可见 logs/ 保留语义")
+        self.assertIn(".venv", result["hint"], "全量卸载的提示文案须在预览中给出")
+        self.assertNotIn("removed", result, "dry-run 不产生真实删除结果")
+
     def test_uninstall_unknown_tool_blocked(self) -> None:
         with self.assertRaises(Blocked) as blocked:
             installation.uninstall(
@@ -347,6 +382,22 @@ class UninstallTests(WriteCommandBase):
             installation.uninstall(installation.UninstallRequest(tools=("codex",)))
         self.assertTrue(
             str(blocked.exception).startswith("assembly_path_outside_tool_home")
+        )
+
+    def test_uninstall_relative_agent_path_uses_dedicated_reason(self) -> None:
+        manifest = self.manifest()
+        assembly = manifest["assembly"]
+        assembly["codex"]["dev-code"]["path"] = "codex/dev-code.toml"
+        (self.base / installation.MANIFEST_NAME).write_text(
+            json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+        )
+
+        with self.assertRaises(Blocked) as blocked:
+            installation.uninstall(installation.UninstallRequest(tools=("codex",)))
+
+        self.assertTrue(
+            str(blocked.exception).startswith("assembly_path_not_absolute"),
+            "相对路径无法确定落点，reason code 必须区别于「路径越界」",
         )
 
 
@@ -378,6 +429,20 @@ class RollbackTests(WriteCommandBase):
             self._version(),
             VERSION_TEXT,
             "rollback 应把基地恢复到 update 之前的版本",
+        )
+
+    def test_rollback_restores_only_manifest_and_products(self) -> None:
+        newer = build_package(self.root / "v2g", version=NEXT_VERSION_TEXT)
+        installation.update(installation.InstallRequest(package=newer, tools=TOOLS))
+        backup = self.latest_backup()
+
+        result = installation.rollback(installation.RollbackRequest(backup=backup))
+
+        self.assertIn("base:" + installation.MANIFEST_NAME, result["restore"])
+        self.assertEqual(self.manifest()["version"], VERSION_TEXT)
+        self.assertFalse(
+            (self.base / installation.VERSION_NAME).exists(),
+            "rollback 只恢复归属清单与成品，不恢复基地 VERSION",
         )
 
     def test_rollback_rejects_backup_outside_installation(self) -> None:

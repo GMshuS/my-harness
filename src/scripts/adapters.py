@@ -36,7 +36,9 @@ MANIFEST_NAME = "manifest.yaml"
 
 FORMAT_EXTENSIONS: dict[str, str] = {"md": ".md", "toml": ".toml"}
 SEMANTIC_FIELDS = ("name", "description", "mode", "temperature", "tools", "permission")
-REQUIRED_FIELD_MAP = ("name", "description")
+# description 是所有工具的公共必填项；name 仅在 manifest 的 field_map 声明时必填
+# （OpenCode V2 由文件路径推导 agent ID，不再写 name）。
+REQUIRED_FIELD_MAP = ("description",)
 DISCOVERY_LEVELS = ("user", "project")
 PATH_SEPARATORS = ("/", "\\", "..")
 
@@ -55,11 +57,17 @@ MANIFEST_KEYS = (
 
 # 每个语义字段允许的降级策略；策略名即 manifest 里 strategy 的取值域。
 ALLOWED_STRATEGIES: dict[str, frozenset[str]] = {
+    "name": frozenset({"keep", "omit"}),
     "mode": frozenset({"keep", "map", "omit"}),
     "temperature": frozenset({"keep", "band", "omit"}),
-    "permission": frozenset({"keep", "path", "map", "omit"}),
+    "permission": frozenset({"keep", "path", "map", "rules", "omit"}),
     "tools": frozenset({"keep", "booleans", "csv", "list", "omit"}),
 }
+
+# permission 的 rules 策略：header-spec 的路径规则 → OpenCode V2 规则表。
+# 按声明顺序原样展开（权限语义为「最后匹配者胜」，manifest 侧保持先宽后窄）。
+PERMISSION_RULE_ACTIONS = (("edit", "edit"), ("bash", "shell"))
+WILDCARD_RESOURCE = "*"
 
 REASON_NO_TOOL_NAME = "本工具无对应工具名（manifest tools.names 为 null）"
 NO_TOOL_NAME_POLICY: dict[str, Any] = {"reason": REASON_NO_TOOL_NAME}
@@ -406,7 +414,10 @@ def _validate_format(manifest: dict[str, Any]) -> None:
 
 
 def _validate_policies(manifest: dict[str, Any]) -> None:
-    """校验四类降级策略的取值域与必要参数。
+    """校验降级策略的取值域与必要参数。
+
+    ``name`` 为可选降级项：仅在 manifest 显式声明时校验（当前只允许 keep / omit）；
+    ``mode`` / ``temperature`` / ``permission`` / ``tools`` 必须声明。
 
     Args:
         manifest: 已解析的 manifest。
@@ -415,8 +426,10 @@ def _validate_policies(manifest: dict[str, Any]) -> None:
         Blocked: 缺策略、策略未登记、省略无原因或档位/映射表缺失。
     """
     downgrade = manifest["downgrade"]
-    for field in ("mode", "temperature", "permission", "tools"):
+    for field in ("name", "mode", "temperature", "permission", "tools"):
         policy = downgrade.get(field)
+        if policy is None and field == "name":
+            continue
         if not isinstance(policy, dict) or not policy.get("strategy"):
             raise Blocked("adapter_missing_field: downgrade." + field)
         strategy = policy["strategy"]
@@ -428,13 +441,20 @@ def _validate_policies(manifest: dict[str, Any]) -> None:
             raise Blocked("adapter_missing_field: downgrade." + field + ".bands")
         if strategy == "map" and not (policy.get("map") or policy.get("level_map")):
             raise Blocked("adapter_missing_field: downgrade." + field + ".map")
+        if strategy == "rules" and not policy.get("level_map"):
+            raise Blocked(
+                "adapter_missing_field: downgrade." + field + ".level_map"
+            )
 
 
 def _convert_name(
     manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
 ) -> Conversion:
-    """name：所有工具都原样接收。"""
-    return role["name"], []
+    """name：keep 原样写入、omit 省略并回报（agent ID 由文件路径推导）。"""
+    value = role["name"]
+    if policy.get("strategy") == "omit":
+        return _OMITTED, [_downgrade("name", value, None, policy)]
+    return value, []
 
 
 def _convert_description(
@@ -483,13 +503,15 @@ def _convert_temperature(
 def _convert_permission(
     manifest: dict[str, Any], policy: dict[str, Any], role: dict[str, Any]
 ) -> Conversion:
-    """permission：path 保留路径规则、map 按级别降级、omit 省略并回报。"""
+    """permission：path 保留路径规则、rules 展开规则表、map 按级别降级、omit 省略。"""
     strategy = policy["strategy"]
     permission = role["permission"]
     if strategy == "keep":
         return permission, []
     if strategy == "path":
         return _path_rules(permission), []
+    if strategy == "rules":
+        return _permission_rules(permission, policy)
     if strategy == "omit":
         level = permission.get("level")
         return _OMITTED, [_downgrade("permission", level, None, policy)]
@@ -527,6 +549,58 @@ def _path_rules(permission: dict[str, Any]) -> dict[str, Any]:
         "edit": dict(permission.get("edit", {})),
         "bash": dict(permission.get("bash", {})),
     }
+
+
+def _permission_rules(
+    permission: dict[str, Any], policy: dict[str, Any]
+) -> Conversion:
+    """把路径级 edit / bash 规则展开为 ``[{action, resource, effect}]`` 规则表。
+
+    ``permission.edit`` 展开为 ``action: edit``、``permission.bash`` 展开为
+    ``action: shell``，``effect`` 原样沿用 allow / deny / ask；声明顺序即写入顺序
+    （规则表语义为「最后匹配者胜」，与 header-spec 的先宽后窄一致）。
+    某一组没有路径规则时只回退该组的一条通配规则（``action`` 取该组的具体动作、
+    ``resource`` 取 ``*``），另一组已声明的路径规则保持不变。
+
+    Args:
+        permission: header-spec 中该 agent 的权限取值。
+        policy: manifest 的 ``downgrade.permission`` 策略。
+
+    Returns:
+        ``(规则表, 降级清单)``。
+
+    Raises:
+        Blocked: 某组缺路径规则且 ``level_map`` 未覆盖该权限级别。
+    """
+    rules: list[dict[str, str]] = []
+    for key, action in PERMISSION_RULE_ACTIONS:
+        for resource, effect in (permission.get(key) or {}).items():
+            rules.append(
+                {
+                    "action": action,
+                    "resource": str(resource),
+                    "effect": str(effect),
+                }
+            )
+    level = permission.get("level")
+    level_map = policy.get("level_map") or {}
+    notes: list[dict[str, Any]] = []
+    # 按组各自补齐：不能因另一组有规则就整组放弃，否则成品里会静默缺失一类权限。
+    for _key, action in PERMISSION_RULE_ACTIONS:
+        if any(rule["action"] == action for rule in rules):
+            continue
+        if level not in level_map:
+            raise Blocked("adapter_missing_field: permission.level." + str(level))
+        rules.append(
+            {
+                "action": action,
+                "resource": WILDCARD_RESOURCE,
+                "effect": str(level_map[level]),
+            }
+        )
+        if not notes:
+            _record(notes, "permission", level, level_map[level], policy)
+    return rules, notes
 
 
 def _boolean_tools(

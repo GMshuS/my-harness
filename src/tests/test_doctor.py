@@ -22,7 +22,9 @@ from unittest import mock
 
 import _bootstrap  # noqa: F401  路径注入（scripts）
 
+import bootstrap
 import installation
+from common import sha
 
 try:
     import configuration
@@ -82,9 +84,7 @@ class DoctorBase(unittest.TestCase):
         import bootstrap  # 延迟导入：纯标准库
 
         bootstrap.venv_dir(self.base).mkdir(parents=True, exist_ok=True)
-        self.products_dir = self.root / "products"
         self.kb_dir = self.root / "kb"
-        self.products_dir.mkdir()
         self.kb_dir.mkdir()
         self.write_config()
 
@@ -93,18 +93,26 @@ class DoctorBase(unittest.TestCase):
         """基地目录。"""
         return self.home / installation.BASE_DIR_NAME
 
-    def write_config(self) -> None:
-        """写入一份来源路径均可达的合法配置。"""
+    def write_config(self, local_path: str | None = "") -> None:
+        """写入一份知识来源配置。
+
+        Args:
+            local_path: 写入的 ``localPath``；``None`` 表示不声明该字段（由
+                config link 补齐），空串表示使用默认可达目录。
+        """
         project = self.workspace / configuration.PROJECT_DIR_NAME
         project.mkdir(parents=True, exist_ok=True)
+        (self.kb_dir / "INDEX.md").write_text("# 知识库\n", encoding="utf-8")
+        if local_path is None:
+            location = ""
+        else:
+            location = local_path or str(self.kb_dir.as_posix())
+            location = f"    localPath: {location}\n"
         config = (
             "version: 1\n"
-            "productSources:\n"
-            "  - id: p1\n"
-            f"    localPath: {self.products_dir.as_posix()}\n"
             "knowledgeSources:\n"
             "  - id: k1\n"
-            f"    localPath: {self.kb_dir.as_posix()}\n"
+            f"{location}"
             "    entry: INDEX.md\n"
             "    version: 1\n"
         )
@@ -159,6 +167,7 @@ class DoctorCleanTests(DoctorBase):
         report = self.run_doctor()
 
         self.assertEqual(report["issues"], [])
+        self.assertEqual(report["warnings"], [], "无嵌套成品时不得产生告警")
         self.assertFalse(report["hostRuntimeVerified"])
         self.assertEqual(report["base"], str(self.base))
         self.assertIn("configDigest", report)
@@ -194,7 +203,10 @@ class DoctorIssueTests(DoctorBase):
     """问题分类：哈希不符、版本、目录缺失、成品损坏、来源路径、清单缺失。"""
 
     def test_doctor_blocks_on_manifest_hash_mismatch_exit_2(self) -> None:
-        managed = self.base / "agents" / "dev-code.md"
+        manifest = json.loads(
+            (self.base / installation.MANIFEST_NAME).read_text(encoding="utf-8")
+        )
+        managed = Path(manifest["assembly"]["codex"]["dev-code"]["path"])
         original = managed.read_text(encoding="utf-8")
         managed.write_text(original + "\n人工改动\n", encoding="utf-8")
 
@@ -215,21 +227,19 @@ class DoctorIssueTests(DoctorBase):
             )
         )
 
-    def test_doctor_reports_version_mismatch(self) -> None:
-        (self.base / installation.VERSION_NAME).write_text("9.9.9\n", encoding="utf-8")
+    def test_doctor_reports_missing_venv(self) -> None:
+        shutil.rmtree(bootstrap.venv_dir(self.base))
 
         issues = self.run_doctor()["issues"]
 
-        self.assertTrue(any(item.startswith("version_mismatch") for item in issues))
-
-    def test_doctor_reports_missing_scripts_dir(self) -> None:
-        (self.base / "scripts" / installation.HARNESS_MODULE).unlink()
-
-        issues = self.run_doctor()["issues"]
-
-        self.assertTrue(any(item.startswith("missing_scripts_dir") for item in issues))
-        self.assertTrue(
-            any(item.startswith("manifest_hash_mismatch") for item in issues)
+        self.assertTrue(any(item.startswith("missing_venv") for item in issues))
+        self.assertFalse(
+            any(item.startswith("missing_scripts_dir") for item in issues),
+            "基地不再保存脚本副本，检查项已替换为 missing_venv",
+        )
+        self.assertFalse(
+            any(item.startswith("version_mismatch") for item in issues),
+            "基地不再保存 VERSION，版本一致性检查项已删除",
         )
 
     def test_doctor_reports_unparsable_agent_file(self) -> None:
@@ -246,11 +256,57 @@ class DoctorIssueTests(DoctorBase):
         )
 
     def test_doctor_reports_missing_source_path(self) -> None:
-        shutil.rmtree(self.products_dir)
+        shutil.rmtree(self.kb_dir)
 
         issues = self.run_doctor()["issues"]
 
         self.assertTrue(any(item.startswith("missing_source_path") for item in issues))
+
+    def test_doctor_reports_missing_local_path(self) -> None:
+        self.write_config(local_path=None)
+
+        issues = self.run_doctor()["issues"]
+
+        self.assertTrue(any(item.startswith("missing_local_path") for item in issues))
+        self.assertFalse(
+            any(item.startswith("missing_source_path") for item in issues),
+            "未声明本机路径时只报 missing_local_path，不误报目录不可达",
+        )
+
+    def test_doctor_reports_missing_entry(self) -> None:
+        (self.kb_dir / "INDEX.md").unlink()
+
+        issues = self.run_doctor()["issues"]
+
+        self.assertTrue(any(item.startswith("missing_entry") for item in issues))
+
+    def test_doctor_reports_nested_agent_warning_without_blocking(self) -> None:
+        import adapters  # 延迟导入：发现目录口径来自 manifest
+
+        directory = adapters.discovery_dir(
+            adapters.load_manifest("opencode"), "user", self.home
+        )
+        nested = directory / "explore" / "templates" / "backend.md"
+        nested.parent.mkdir(parents=True, exist_ok=True)
+        nested.write_text("---\ndescription: nested\n---\n正文\n", encoding="utf-8")
+        manifest_path = self.base / installation.MANIFEST_NAME
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["assembly"]["opencode"]["explore/templates/backend"] = {
+            "path": str(nested),
+            "hash": sha(nested.read_bytes()),
+        }
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+        )
+
+        report = self.run_doctor()
+
+        self.assertEqual(report["issues"], [], "嵌套路径只告警，不阻断")
+        self.assertTrue(
+            any(item.startswith("nested_agent_path") for item in report["warnings"])
+        )
+        completed = self.run_cli("doctor")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_doctor_reports_missing_installation_manifest(self) -> None:
         (self.base / installation.MANIFEST_NAME).unlink()

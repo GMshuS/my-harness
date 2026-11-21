@@ -25,21 +25,18 @@ SKIP_REASON = "内嵌 jsonschema/rpds 与当前解释器 ABI 不匹配，请在 
 
 CONFIG_TEXT = """
 version: 1
-productSources:
-  - id: pc-prd
-    repository: git@example.com:team/pc-prd.git
-    localPath: ../../product-records/pc
 knowledgeSources:
   - id: project-kb
-    localPath: ../kb/project
+    repository: git@example.com:team/project-kb.git
     entry: INDEX.md
     version: 2
 """
 
 LOCAL_TEXT = """
-productSources:
-  - id: pc-prd
-    localPath: D:/Team/product-records/pc
+version: 1
+knowledgeSources:
+  - id: project-kb
+    localPath: ../kb/project
 """
 
 DECLARATION_TEXT = """
@@ -48,9 +45,6 @@ templates:
   prd: prd-standard
   dev: backend
   test: null
-layout:
-  requirements: "<需求名>/"
-  knowledge: knowledge/
 params:
   BATCH_MAX_HOURS: 12
 """
@@ -86,21 +80,22 @@ class ConfigurationResolveTests(unittest.TestCase):
         local_file = self.write(configuration.LOCAL_NAME, LOCAL_TEXT)
 
         result = configuration.resolve(self.workspace)
-        products = result["config"]["productSources"]
+        sources = result["config"]["knowledgeSources"]
 
-        self.assertEqual(len(products), 1, "同 id 覆盖不得新增条目")
+        self.assertEqual(len(sources), 1, "同 id 覆盖不得新增条目")
         self.assertEqual(
-            Path(products[0]["localPath"]),
-            Path("D:/Team/product-records/pc").resolve(),
+            Path(sources[0]["localPath"]),
+            (self.project / "../kb/project").resolve(),
             "config.local.yaml 的 localPath 覆盖未生效",
         )
         self.assertEqual(
-            products[0]["repository"],
-            "git@example.com:team/pc-prd.git",
+            sources[0]["repository"],
+            "git@example.com:team/project-kb.git",
             "按 id 覆盖不得丢掉共享字段",
         )
+        self.assertEqual(sources[0]["version"], 2, "共享版本号必须保留")
         self.assertEqual(
-            result["fieldSources"]["productSources.pc-prd.localPath"],
+            result["fieldSources"]["knowledgeSources.project-kb.localPath"],
             str(local_file.resolve()),
             "被覆盖字段的来源必须指向 config.local.yaml",
         )
@@ -127,7 +122,11 @@ class ConfigurationResolveTests(unittest.TestCase):
         self.assertEqual(declared["BATCH_MIN_LOC"], 100, "未声明的参数必须保持缺省值")
 
     def test_relative_paths_resolve_against_declaring_file(self) -> None:
-        self.write(configuration.CONFIG_NAME, CONFIG_TEXT)
+        self.write(
+            configuration.CONFIG_NAME,
+            "version: 1\nknowledgeSources:\n  - id: project-kb\n"
+            "    localPath: ../kb/project\n    entry: INDEX.md\n    version: 2\n",
+        )
 
         config = configuration.resolve(self.workspace)["config"]
         knowledge = config["knowledgeSources"][0]
@@ -148,14 +147,14 @@ class ConfigurationResolveTests(unittest.TestCase):
         self.write(configuration.CONFIG_NAME, CONFIG_TEXT)
         self.write(
             configuration.LOCAL_NAME,
-            "productSources:\n  - id: pc-prd\n    localPath: ./machine/pc\n",
+            "knowledgeSources:\n  - id: project-kb\n    localPath: ./machine/kb\n",
         )
 
         config = configuration.resolve(self.workspace)["config"]
 
         self.assertEqual(
-            Path(config["productSources"][0]["localPath"]),
-            (self.project / "machine/pc").resolve(),
+            Path(config["knowledgeSources"][0]["localPath"]),
+            (self.project / "machine/kb").resolve(),
             "个人覆盖的相对路径必须以 config.local.yaml 所在目录为基准",
         )
 
@@ -167,12 +166,31 @@ class ConfigurationResolveTests(unittest.TestCase):
     def test_duplicate_source_id_blocks(self) -> None:
         self.write(
             configuration.CONFIG_NAME,
-            "version: 1\nproductSources:\n  - id: dup\n    localPath: ./a\n"
-            "  - id: dup\n    localPath: ./b\n",
+            "version: 1\nknowledgeSources:\n  - id: dup\n    entry: A.md\n"
+            "    version: 1\n  - id: dup\n    entry: B.md\n    version: 1\n",
         )
         with self.assertRaises(Blocked) as context:
             configuration.resolve(self.workspace)
         self.assertIn("duplicate_id", str(context.exception))
+
+    def test_layout_and_product_sources_are_rejected(self) -> None:
+        self.write(configuration.CONFIG_NAME, CONFIG_TEXT)
+        self.write(
+            configuration.DECLARATION_NAME,
+            "version: 1\nlayout:\n  requirements: prd/\n",
+        )
+        with self.assertRaises(Blocked) as context:
+            configuration.resolve(self.workspace)
+        self.assertIn("invalid_config", str(context.exception))
+
+        (self.project / configuration.DECLARATION_NAME).unlink()
+        self.write(
+            configuration.CONFIG_NAME,
+            "version: 1\nproductSources:\n  - id: p1\n    localPath: ./p\n",
+        )
+        with self.assertRaises(Blocked) as context:
+            configuration.resolve(self.workspace)
+        self.assertIn("invalid_config", str(context.exception))
 
     def test_duplicate_yaml_key_blocks(self) -> None:
         self.write(configuration.CONFIG_NAME, "version: 1\nversion: 1\n")
@@ -184,7 +202,7 @@ class ConfigurationResolveTests(unittest.TestCase):
         self.write(configuration.CONFIG_NAME, CONFIG_TEXT)
         self.write(
             configuration.LOCAL_NAME,
-            "productSources:\n  - id: absent\n    localPath: ./x\n",
+            "knowledgeSources:\n  - id: absent\n    localPath: ./x\n",
         )
         with self.assertRaises(Blocked) as context:
             configuration.resolve(self.workspace)
@@ -292,6 +310,70 @@ class ConfigurationDeclarationTests(unittest.TestCase):
         with self.assertRaises(Blocked) as context:
             configuration.load_declaration(self.workspace)
         self.assertIn("invalid_config", str(context.exception))
+
+
+@unittest.skipUnless(VENDOR_READY, SKIP_REASON)
+class SourceIssueTests(unittest.TestCase):
+    """source_issues：路径与入口的三态检查（doctor 的只读数据来源）。"""
+
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.root = Path(self._temp.name)
+        self.kb = self.root / "kb"
+        self.kb.mkdir()
+        (self.kb / "INDEX.md").write_text("# 知识库\n", encoding="utf-8")
+
+    def test_missing_local_path_and_missing_entry_reported(self) -> None:
+        config = {
+            "knowledgeSources": [
+                {"id": "no-path", "entry": "INDEX.md", "version": 1},
+                {
+                    "id": "no-entry",
+                    "localPath": str(self.kb),
+                    "entry": "ABSENT.md",
+                    "version": 1,
+                },
+            ]
+        }
+
+        issues = configuration.source_issues(config)
+
+        self.assertIn("missing_local_path: knowledgeSources.no-path", issues)
+        self.assertIn("missing_entry: knowledgeSources.no-entry", issues)
+        self.assertNotIn("missing_source_path: knowledgeSources.no-path", issues)
+
+    def test_reachable_dir_and_entry_reports_nothing(self) -> None:
+        config = {
+            "knowledgeSources": [
+                {
+                    "id": "k1",
+                    "localPath": str(self.kb),
+                    "entry": "INDEX.md",
+                    "version": 1,
+                }
+            ]
+        }
+
+        self.assertEqual(configuration.source_issues(config), [])
+
+    def test_unreachable_directory_reports_missing_source_path(self) -> None:
+        config = {
+            "knowledgeSources": [
+                {
+                    "id": "k1",
+                    "localPath": str(self.root / "absent"),
+                    "entry": "INDEX.md",
+                    "version": 1,
+                }
+            ]
+        }
+
+        self.assertEqual(
+            configuration.source_issues(config),
+            ["missing_source_path: knowledgeSources.k1"],
+            "目录不可达时不再继续判入口文件",
+        )
 
 
 if __name__ == "__main__":

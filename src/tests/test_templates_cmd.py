@@ -1,4 +1,4 @@
-"""templates 子命令用例：test 预留为空、来源优先级与协议输出。
+"""templates 子命令用例：test 预留为空、来源优先级、命中路径与协议输出。
 
 项目级 schema.yaml 在临时工作区内构造，绝不触碰真实项目配置；模板库复用发布包真实数据。
 """
@@ -14,7 +14,6 @@ import unittest
 from pathlib import Path
 
 import _bootstrap  # noqa: F401  路径注入（scripts）
-import flow_state
 import templates_cmd
 from common import Blocked
 
@@ -36,7 +35,7 @@ def schema_text(dev: str | None) -> str:
 
 
 class TemplatesCommandTests(unittest.TestCase):
-    """查询口径：test 预留、global 唯一候选、project 与 flow 覆盖。"""
+    """查询口径：test 预留、global 唯一候选、project 覆盖与命中路径。"""
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -81,6 +80,9 @@ class TemplatesCommandTests(unittest.TestCase):
         self.assertEqual(result["source"], templates_cmd.SOURCE_GLOBAL)
         self.assertTrue(result["unique"])
         self.assertEqual(len(result["candidates"]), 1)
+        self.assertEqual(result["effectivePath"], result["candidates"][0]["path"])
+        self.assertTrue(Path(result["effectivePath"]).is_file())
+        self.assertEqual(result["warnings"], [])
 
     def test_kind_dev_with_multiple_candidates_is_not_unique(self) -> None:
         result = templates_cmd.query("dev", self.workspace, self.package)
@@ -95,13 +97,25 @@ class TemplatesCommandTests(unittest.TestCase):
         self.assertEqual(result["effective"], "backend@2.0")
         self.assertEqual(result["source"], templates_cmd.SOURCE_PROJECT)
 
-    def test_flow_choice_has_highest_priority(self) -> None:
+    def test_effective_path_resolves_project_template(self) -> None:
         self.write_schema("backend@2.0")
-        result = templates_cmd.query(
-            "dev", self.workspace, self.package, flow_choice="backend@flow"
-        )
-        self.assertEqual(result["effective"], "backend@flow")
-        self.assertEqual(result["source"], templates_cmd.SOURCE_FLOW)
+
+        result = templates_cmd.query("dev", self.workspace, self.package)
+
+        expected = Path(self.package) / "templates" / "dev" / "backend.md"
+        self.assertEqual(result["effective"], "backend@2.0")
+        self.assertEqual(result["effectivePath"], str(expected))
+        self.assertTrue(Path(result["effectivePath"]).is_file())
+        self.assertEqual(result["warnings"], [])
+
+    def test_unresolved_project_template_reports_warning(self) -> None:
+        self.write_schema("absent@9.9")
+
+        result = templates_cmd.query("dev", self.workspace, self.package)
+
+        self.assertIsNone(result["effectivePath"])
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("template_path_unresolved", result["warnings"][0])
 
     def test_unknown_kind_is_blocked(self) -> None:
         with self.assertRaises(Blocked) as blocked:
@@ -144,7 +158,7 @@ class TemplatesCommandTests(unittest.TestCase):
 
 
 class FlowStateTests(unittest.TestCase):
-    """flow-state 写一次、后续只读，且优先级高于项目级默认。"""
+    """flow-state 模块已删除：确认模板解析不再落盘流程锁定文件。"""
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -154,59 +168,24 @@ class FlowStateTests(unittest.TestCase):
         self.workspace.mkdir()
         self.package = self.root / "package"
         shutil.copytree(SRC_DIR / "templates", self.package / "templates")
-
-    def test_flow_state_locks_once(self) -> None:
-        first = flow_state.lock(self.workspace, "dev", "backend@1.0")
-        second = flow_state.lock(self.workspace, "dev", "backend@2.0")
-
-        self.assertEqual(first, "backend@1.0")
-        self.assertEqual(second, "backend@1.0", "二次锁定不得改写首次选择")
-        self.assertEqual(flow_state.read(self.workspace, "dev"), "backend@1.0")
-        path = flow_state.state_path(self.workspace, "dev")
-        self.assertEqual(path.name, "dev-flow-state.json")
-        document = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(document["schema"], flow_state.FLOW_STATE_SCHEMA)
-        self.assertEqual(document["flow"], "dev")
-
-    def test_unset_flow_state_reads_none(self) -> None:
-        self.assertIsNone(flow_state.read(self.workspace, "prd"))
-
-    def test_flow_state_path_accepts_doc_path(self) -> None:
-        doc_path = self.root / "flow-doc"
-        path = flow_state.state_path(self.workspace, "prd", doc_path=doc_path)
-        self.assertEqual(path, doc_path.resolve() / "prd-flow-state.json")
-
-    def test_unknown_flow_is_blocked(self) -> None:
-        with self.assertRaises(Blocked) as blocked:
-            flow_state.lock(self.workspace, "unknown", "x@1")
-        self.assertTrue(str(blocked.exception).startswith("unknown_flow"))
-
-    def test_empty_template_is_blocked(self) -> None:
-        with self.assertRaises(Blocked) as blocked:
-            flow_state.lock(self.workspace, "dev", "  ")
-        self.assertTrue(str(blocked.exception).startswith("invalid_flow_template"))
-
-    def test_damaged_flow_state_is_blocked(self) -> None:
-        path = flow_state.state_path(self.workspace, "dev")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{not json", encoding="utf-8")
-        with self.assertRaises(Blocked) as blocked:
-            flow_state.read(self.workspace, "dev")
-        self.assertTrue(str(blocked.exception).startswith("damaged_flow_state"))
-
-    def test_templates_query_prefers_locked_flow_state(self) -> None:
-        flow_state.lock(self.workspace, "prd", "prd-custom@9.9")
-        result = templates_cmd.query("prd", self.workspace, self.package)
-
-        self.assertEqual(result["effective"], "prd-custom@9.9")
-        self.assertEqual(result["source"], templates_cmd.SOURCE_FLOW)
-
-    def test_explicit_flow_choice_beats_file(self) -> None:
-        flow_state.lock(self.workspace, "prd", "prd-custom@9.9")
-        result = templates_cmd.query(
-            "prd", self.workspace, self.package, flow_choice="prd-cli@1.0"
+        self.project = self.workspace / templates_cmd.PROJECT_DIR_NAME
+        self.project.mkdir()
+        (self.project / templates_cmd.SCHEMA_TARGET).write_text(
+            schema_text("backend@2.0"), encoding="utf-8"
         )
-        self.assertEqual(result["effective"], "prd-cli@1.0")
+
+    def test_flow_state_module_is_removed(self) -> None:
+        with self.assertRaises(ImportError):
+            import flow_state  # noqa: F401  已随 E-2 删除
+
+    def test_templates_query_does_not_write_flow_state(self) -> None:
+        templates_cmd.query("dev", self.workspace, self.package)
+
+        self.assertEqual(
+            sorted(path.name for path in self.project.iterdir()),
+            [templates_cmd.SCHEMA_TARGET],
+            "templates 命令只读，不得写 *-flow-state.json",
+        )
 
 
 if __name__ == "__main__":

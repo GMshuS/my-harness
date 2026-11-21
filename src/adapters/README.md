@@ -14,7 +14,7 @@
 
 | tool | 成品格式 | 发现目录（user 级） | 主/子声明 | 推理力度 | 权限 | 工具声明 |
 |---|---|---|---|---|---|---|
-| `opencode` | Markdown | `~/.opencode/agents` | `mode: primary\|subagent` | `temperature` 原生 | 路径级 `permission` 对象 | `{工具键: true}` |
+| `opencode` | Markdown | `~/.config/opencode/agents` | `mode: primary\|subagent` | 无（用工具默认） | `permissions` 规则表 | 无（由 `permissions` 表达） |
 | `codebuddy` | Markdown | `~/.codebuddy/agents` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
 | `claude-code` | Markdown | `~/.claude/agents` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
 | `codex` | **TOML** | `~/.codex/agents` | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
@@ -39,10 +39,10 @@
 | `extension` | 是 | 成品文件扩展名（`.md` / `.toml`） |
 | `body_field` | TOML 必填 | 正文写入的字段名，codex 为 `developer_instructions`；Markdown 不声明 |
 | `discovery` | 是 | `{user, project}`；`~` 需展开为用户主目录，本期只写 `user`，`project` 仅登记 |
-| `field_map` | 是 | 语义键 → 本工具字段名；未列出的语义键必须由 `downgrade` 给出策略 |
+| `field_map` | 是 | 语义键 → 本工具字段名；`description` 必填，`name` 可省略（省略时由 `downgrade.name` 声明 `omit`）；未列出的语义键必须由 `downgrade` 给出策略 |
 | `fixed` | 是 | 工具级固定字段，原样写入每个成品头部（可为空 `{}`） |
-| `tools` | 是 | `{style, names}`：`style` ∈ `booleans\|csv\|list\|omit`；`names` 映射语义工具键 → 工具名（字符串、列表或 `null`） |
-| `downgrade` | 是 | 四类字段的降级策略，必须覆盖 `temperature` / `mode` / `permission` / `tools` |
+| `tools` | 是 | `{style, names}`：`style` ∈ `booleans\|csv\|list\|omit`；`names` 映射语义工具键 → 工具名（字符串、列表或 `null`；`omit` 时可缺省） |
+| `downgrade` | 是 | 降级策略，必须覆盖 `temperature` / `mode` / `permission` / `tools`；`name` 为可选降级项（仅在需要省略时声明） |
 | `capability` | 是 | 四类字段的支持等级：`native\|mapped\|omit`，供 doctor 与自检断言 |
 | `notes` | 是 | `verified`（是否已在真实工具上实测）、`sources[]`、`pending[]` |
 
@@ -53,7 +53,8 @@
 | strategy | 含义 | 必需参数 |
 |---|---|---|
 | `keep` | 语义值直接写入 | `field` 可选（缺省取 `field_map` 同名项） |
-| `path` | 路径级对象原样写入（只有 opencode 用） | — |
+| `path` | 路径级对象原样写入（`{edit: {...}, bash: {...}}`） | — |
+| `rules` | 路径规则展开为 `permissions: [{action, resource, effect}]` 规则表（OpenCode V2） | `level_map`（无路径规则时的通配回退） |
 | `booleans` | 转成 `{工具键: true}` 形式 | `tools.names` |
 | `csv` | 转成逗号分隔工具名串 | `tools.names` |
 | `map` | 取值映射表 | `field`、`map` 或 `level_map` |
@@ -62,8 +63,13 @@
 
 `permission` 降级的取值来自 `header-spec.yaml` 的 `permission.level`
 （`unrestricted` / `workspace_write` / `docs_only` / `read_only`），映射表见各 manifest 的
-`downgrade.permission.level_map`。路径级细则（`permission.edit` / `permission.bash`）只有
-opencode 原生使用，其余工具忽略细则、只取级别。
+`downgrade.permission.level_map`。路径级细则（`permission.edit` / `permission.bash`）由
+`rules` 策略展开：`edit` → `action: edit`、`bash` → `action: shell`，`effect` 原样沿用
+`allow` / `deny` / `ask`。
+
+> **顺序约定**：`permissions` 的语义是「最后匹配者胜」，而 header-spec 的路径规则是
+> 「`*` 兜底在前、例外在后」。manifest 侧**按声明顺序原样写入，先宽后窄**；若把顺序写反，
+> 兜底规则会覆盖例外规则并静默改变授权。
 
 ## 4. 组装与写盘约定（供 `scripts/assemble.py` 与 `scripts/install.py` 遵循）
 

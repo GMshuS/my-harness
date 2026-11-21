@@ -9,11 +9,6 @@ templates:
   dev: null
   test: null
 
-# 目录声明（相对项目根）：需求档案目录与知识库目录。
-layout:
-  requirements: requirements
-  knowledge: knowledge
-
 # 业务参数：agent 运行时经 zmcpz-harness config resolve 读取 effectiveParams，缺省值如下。
 params:
   BATCH_MAX_LOC: 1500

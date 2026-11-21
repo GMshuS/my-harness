@@ -17,6 +17,7 @@ MANIFEST_PATHS = sorted(ADAPTERS_DIR.glob("*/manifest.yaml"))
 EXPECTED_TOOLS = {"opencode", "codebuddy", "claude-code", "codex"}
 SEMANTIC_FIELDS = {"name", "description", "mode", "temperature", "tools", "permission"}
 DOWNGRADE_KEYS = {"temperature", "mode", "permission", "tools"}
+OPTIONAL_DOWNGRADE_KEYS = {"name"}
 TOOL_STYLES = {"booleans", "csv", "list", "omit"}
 FORMAT_EXTENSIONS = {"md": ".md", "toml": ".toml"}
 CAPABILITIES = {"native", "mapped", "omit"}
@@ -98,8 +99,16 @@ class ManifestStructureTests(unittest.TestCase):
 
     def test_downgrade_covers_temperature_mode_permission_and_tools(self) -> None:
         for tool, manifest in self.manifests.items():
+            declared = set(manifest["downgrade"])
             self.assertEqual(
-                set(manifest["downgrade"]), DOWNGRADE_KEYS, tool + " 的降级策略必须覆盖四类字段"
+                declared - OPTIONAL_DOWNGRADE_KEYS,
+                DOWNGRADE_KEYS,
+                tool + " 的降级策略必须覆盖四类字段（name 可选）",
+            )
+            self.assertEqual(
+                declared - DOWNGRADE_KEYS - OPTIONAL_DOWNGRADE_KEYS,
+                set(),
+                tool + " 声明了未登记的降级项",
             )
             for field, policy in manifest["downgrade"].items():
                 self.assertTrue(policy["strategy"], tool + "." + field + " 缺少 strategy")
@@ -171,13 +180,89 @@ class ManifestMappingTests(unittest.TestCase):
                     maxima[-1], 1.0, tool + "." + field + " 的档位必须覆盖 1.0"
                 )
 
-    def test_only_opencode_uses_boolean_tool_style(self) -> None:
+    def test_opencode_v2_omits_name_temperature_and_tools(self) -> None:
+        opencode = self.manifests["opencode"]
+        self.assertNotIn("name", opencode["field_map"], "V2 由文件路径推导 agent ID")
+        self.assertNotIn("temperature", opencode["field_map"])
+        self.assertNotIn("tools", opencode["field_map"])
+        for field in ("name", "temperature", "tools"):
+            self.assertEqual(
+                opencode["downgrade"][field]["strategy"],
+                "omit",
+                "opencode." + field + " 必须声明省略策略",
+            )
+        self.assertEqual(
+            opencode["tools"]["style"],
+            "omit",
+            "OpenCode V2 工具访问由 permissions 表达",
+        )
+
+    def test_only_non_opencode_tools_use_boolean_tool_style(self) -> None:
         for tool, manifest in self.manifests.items():
             style = manifest["tools"]["style"]
             if tool == "opencode":
-                self.assertEqual(style, "booleans", "OpenCode 用布尔工具开关声明工具")
+                self.assertEqual(style, "omit", "OpenCode V2 不写 tools 字段")
             else:
                 self.assertNotEqual(style, "booleans", tool + " 不使用布尔工具开关形式")
+
+
+class OpenCodeV2Tests(unittest.TestCase):
+    """OpenCode V2：发现目录、字段映射与 permissions 规则表。"""
+
+    def setUp(self) -> None:
+        self.manifest = load_manifest(ADAPTERS_DIR / "opencode" / "manifest.yaml")
+        self.header_spec = yaml.safe_load(HEADER_SPEC_PATH.read_text(encoding="utf-8"))
+
+    def test_v2_discovery_and_permissions_rules(self) -> None:
+        self.assertEqual(
+            self.manifest["discovery"]["user"],
+            "~/.config/opencode/agents",
+            "V2 user 级发现目录必须切到 ~/.config/opencode/agents",
+        )
+        self.assertEqual(
+            set(self.manifest["field_map"]),
+            {"description", "mode", "permission"},
+            "V2 只保留 description / mode / permission 三个语义字段",
+        )
+        self.assertEqual(self.manifest["field_map"]["permission"], "permissions")
+        policy = self.manifest["downgrade"]["permission"]
+        self.assertEqual(policy["strategy"], "rules")
+        self.assertEqual(
+            set(policy["level_map"]),
+            set(self.header_spec["permission_levels"]),
+            "rules 策略的通配回退必须覆盖全部语义权限级别",
+        )
+
+        import adapters  # 延迟导入：map_role 复用同一份数据
+
+        result = adapters.map_role(
+            self.manifest, adapters.role_of(self.header_spec, "dev-code")
+        )
+
+        self.assertNotIn("name", result["fields"], "V2 成品不得写 name")
+        self.assertNotIn("temperature", result["fields"])
+        self.assertNotIn("tools", result["fields"])
+        self.assertEqual(
+            result["fields"]["permissions"],
+            [
+                {"action": "edit", "resource": "*", "effect": "allow"},
+                {"action": "shell", "resource": "*", "effect": "allow"},
+            ],
+            "路径规则按声明顺序展开，bash 映射为 shell",
+        )
+        reported = {item["field"] for item in result["downgrades"]}
+        self.assertEqual(
+            reported,
+            {"name", "temperature", "tools"},
+            "省略 name / temperature / tools 必须逐项回报",
+        )
+
+    def test_v2_project_discovery_is_registered(self) -> None:
+        self.assertEqual(
+            self.manifest["discovery"]["project"],
+            ".opencode/agents",
+            "project 级发现目录仅登记，保持相对路径",
+        )
 
 
 if __name__ == "__main__":

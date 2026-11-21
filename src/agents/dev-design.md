@@ -37,6 +37,23 @@
 
 ## 2. 运行机制
 
+### 2.0 第 0 步：模板解析（每次启动先做，一次为准）
+
+启动后第一件事是解析本次使用的模板；本流程只解析一次，之后全流程复用：
+
+```text
+zmcpz-harness templates --kind dev --workspace <项目根> --json
+  → effective 非空：按 effectivePath 指向的文件【全文】加载，章节以其为准
+  → effective 为 null：列 candidates 让用户选一次（agent 不代选），
+     选中后以该候选 path 全文加载
+  → effectivePath 缺失：提示「模板缺失」，回退 §3.4 的 10 章最小骨架并登记待确认
+```
+
+- **一次为准**：同一流程内不重复解析、不重复询问模板（工具层已不写 `*-flow-state.json` 锁定）；
+- **不手改模板**：模板属用户级模板库，本 agent 只读；
+- **路径由工具给**：`source` 取 `project` / `global` / `none`，`effectivePath` 为命中模板的
+  绝对路径；本 agent 不自行拼模板路径。
+
 ### 2.1 启动感知
 
 每次被调用时快速感知上下文（不打断用户，不展示原始输出）：
@@ -45,14 +62,15 @@
 
    | 类型 | 判据 | 定位方式 | 处理 |
    |---|---|---|---|
-   | 类型A 产品需求 | 用户指定需求名或 `prd.md` 路径 | `<productSources[id].localPath>/<需求>/prd.md` | 读内容作依据，**不核验 Git 基线** |
+   | 类型A 产品需求 | 用户指定需求名或 `prd.md` 路径 | 用户显式给出的 `prd.md` 路径（`$DOC_PATH` 或产品仓库下 `<需求>/prd.md`） | 读内容作依据，**不核验 Git 基线** |
    | 类型B 技术需求 | 无 PRD，仅有技术描述 | 不定位外部文件 | 以用户描述 + 代码现状为依据 |
 
 2. **已有产物**：读 `$DOC_PATH/dev-design.md`（存在 → 判定首次设计 / 修订模式）
 3. **项目现状**：项目根目录结构与关键文件（`package.json` / `go.mod` / `CMakeLists.txt` /
    `pyproject.toml` / `.pro` 等）、语言与构建系统、`AGENTS.md`（如存在）中的项目约定
-4. **知识来源**：读项目级 `zmcpz-harness/config.yaml` 的 `knowledgeSources[]`（含 `entry` / `version`），
-   按需读入口文件；路径以 `zmcpz-harness config resolve` 的有效结果为准（本机覆盖优先）
+4. **知识来源**：按 §2.7 的「先查后问」协议执行：`zmcpz-harness config resolve` 取
+   `knowledgeSources[]`（含 `entry` / `version` / 绝对 `localPath`），再读入口索引定位；
+   本机覆盖优先生效
 5. **配置缺位**：项目级 `zmcpz-harness/` 不存在 → 提示先 `zmcpz-harness init`（不代建、不猜路径）
 
 > 感知结果只在讨论中自然引用，不复述成清单。
@@ -102,27 +120,19 @@
 
 ### 2.5 模板选择（不代选）
 
-设计产物章节结构由模板定义（`templates/dev/*.md`，两端独立维护）。先看项目级
-`zmcpz-harness/schema.yaml` 的 `templates.dev`：
+模板解析已由第 0 步完成（`zmcpz-harness templates --kind dev`）。本节只定义选择边界：
 
-- **已指定**（`zmcpz-harness init --template-dev` 写入的 `<name>@<version>`）→ 直接按该模板
-  【全文】加载进上下文，按模板填充 → 按模板自检 → 缺项标「待补充」，**不再询问选择**
-- **未指定（null）** → 才走下列候选流程（agent 不代选）：
-
-```text
-扫描 templates/dev/*.md 的 frontmatter 元信息（name / version / applicable / summary / schema）
-  → 列候选 + 按 applicable 给一项建议
-  → 用户选一次（可改选一次）          # agent 不得代选
-  → 只把选中模板【全文】加载进上下文   # 该文件即完整输出定义
-  → 按模板填充 → 按模板自检 → 缺项标「待补充」
-```
+- **已命中**（`effective` 非空）→ 已按 `effectivePath` 全文加载，直接按模板填充 →
+  按模板自检 → 缺项标「待补充」，**不再询问选择**
+- **未命中（`effective` 为 null）** → 第 0 步已列 `candidates` 让用户选一次（agent 不代选）；
+  用户放弃选择时按 10 章最小骨架填充
 
 - **候选门槛**：元信息齐全（`name` / `version` / `applicable` / `summary` / `schema`）且
-  `schema: dev-design/v1`；不合法候选排除并说明原因
-- **兜底**：模板目录为空 / 无合法候选 → 按 `dev-design.md` 的 10 章最小骨架填充，
+  `schema: dev-design/v1`；不合法候选由工具排除，本 agent 不自行扫目录
+- **兜底**：`effectivePath` 缺失 / 无合法候选 → 按 `dev-design.md` 的 10 章最小骨架填充，
   并在产物「待确认项」登记「模板缺失」
 - 选定结果写入 frontmatter：`template: <name>@<version>`、`template_selection: 用户确认`
-  （init 已指定时记 `init 指定`）
+  （`schema.yaml` 已指定时记 `init 指定`，模板缺失时记 `最小骨架`）
 
 ### 2.6 state 回写
 
@@ -136,6 +146,18 @@
 | `time` | 每次写入 | `updatedAt`（确认时补 `confirmedAt`） |
 
 - state 文件缺失 → 由 `dev-flow` 初始化；本 agent 只在已存在时更新，不新建（避免与调度方冲突）
+
+### 2.7 知识库检索协议（先查后问）
+
+1. **解析来源**：`zmcpz-harness config resolve --workspace <项目根> --json`，取
+   `config.knowledgeSources[]`（`id` / `entry` / `version` / 绝对 `localPath`）与 `fieldSources`；
+2. **跳过不可用来源**：`localPath` 缺失或目录不可达时警告一句并跳过该 source（不阻断设计），
+   在「待确认项」记「知识库未接入：<id>（原因）」；
+3. **读索引再定位**：先读 `<localPath>/<entry>` 索引，按设计主题关键词匹配章节或文件，再读命中文件；
+4. **命中必回引**：引用一律写 `kb:<id>/<路径> @v<N>`（`N` 取 `config.yaml` 声明的 `version`），
+   并在讨论中展示出处与摘要，确认后再写入「依据与设计基础」；
+5. **未命中直说**：确实查不到时明确说明「知识库未覆盖」，不用常识补事实，转问用户；
+6. **版本变化只提示**：知识库版本与声明不一致时提示影响面，不阻断，由人决定是否重做设计。
 
 ## 3. 契约
 
@@ -163,7 +185,7 @@ name_source: prd / 用户指定 / 自动生成
 
 | 来源 | 写法 | 要求 |
 |---|---|---|
-| 产品依据 | `prd:<productSources[id]>/<需求>/prd.md @revision` 或「类型B：用户原始描述（附日期）」 | 类型A 必填；只引用内容，不核验 Git 基线 |
+| 产品依据 | 用户显式给出的 `prd.md` 路径 + `@revision`（如 `$DOC_PATH/prd.md @1`）或「类型B：用户原始描述（附日期）」 | 类型A 必填；只引用内容，不核验 Git 基线 |
 | 知识依据 | `kb:<id>/<路径> @v<N>` | 每条必带版本；无版本视为不完整 |
 | 代码现状 | `<相对路径>:<符号/段>` + 一句话结论 | 已核实附位置；推测标 `[假设]` / `[待验证]` |
 
@@ -208,6 +230,9 @@ name_source: prd / 用户指定 / 自动生成
 
 - 路径：`$DOC_PATH/dev-design.md`（`$DOC_PATH` 由需求名确定，见 §2.2）
 - 写入方式：增量写（每条确认后写对应章节），不整篇覆盖重写
+- SSOT 收尾：`dev-design.md` 的 `status` 由人改为「已确认」后，**只执行
+  `git add $DOC_PATH/dev-design.md`**（不 commit、不生成提交信息、不动其它文件）；
+  非 Git 仓库警告一句并跳过（产物保留在磁盘上）
 - 产物自检（写入前逐项核对，缺项标「待补充」并回显，**不拒写、不新增门禁**）：
   1. frontmatter 必填齐全，`schema: dev-design/v1`，`template` 指向真实模板文件
   2. 依据段三源齐全，知识依据均带 `@v<N>`

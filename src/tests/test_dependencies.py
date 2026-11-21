@@ -34,7 +34,7 @@ class VenvProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             self.assertFalse(dependencies.available(Path(temp) / "absent-base"))
 
-    def test_probe_uses_venv_interpreter_without_isolation_flag(self) -> None:
+    def test_probe_uses_venv_interpreter_and_imports_dependencies(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             # 用真实存在的解释器替身，先通过 is_file() 守卫再断言探测命令。
@@ -44,7 +44,7 @@ class VenvProbeTests(unittest.TestCase):
                     dependencies, "interpreter", return_value=interpreter
                 ),
                 mock.patch(
-                    "dependencies.subprocess.run",
+                    "bootstrap.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 0),
                 ) as probe,
             ):
@@ -53,6 +53,8 @@ class VenvProbeTests(unittest.TestCase):
             self.assertEqual(command[0], str(interpreter))
             self.assertIn("-c", command)
             self.assertNotIn("-I", command)
+            self.assertIn("yaml", command[-1])
+            self.assertIn("jsonschema", command[-1])
 
     def test_probe_failure_and_timeout_are_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -62,7 +64,7 @@ class VenvProbeTests(unittest.TestCase):
                     dependencies, "interpreter", return_value=Path(sys.executable)
                 ),
                 mock.patch(
-                    "dependencies.subprocess.run",
+                    "bootstrap.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 1),
                 ),
             ):
@@ -72,7 +74,7 @@ class VenvProbeTests(unittest.TestCase):
                     dependencies, "interpreter", return_value=Path(sys.executable)
                 ),
                 mock.patch(
-                    "dependencies.subprocess.run",
+                    "bootstrap.subprocess.run",
                     side_effect=subprocess.TimeoutExpired(cmd="probe", timeout=1),
                 ),
             ):

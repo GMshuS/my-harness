@@ -5,7 +5,7 @@
 - 引导层只补参数、不替代业务判定，补参后由 ``harness.main`` 重放一次 handler；
 - 一次决策只重放一次，EOF、非法输入或候选取不到时回退给协议层输出 blocked JSON。
 
-本模块只用标准库与项目内纯标准库模块（render / flow_state / common），
+本模块只用标准库与项目内纯标准库模块（render / common），
 第三方候选（agent 声明）在真正需要时才延迟导入 adapters。
 """
 
@@ -18,7 +18,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-import flow_state
 import render
 from common import Blocked, DecisionRequired
 
@@ -170,7 +169,10 @@ def _guide_templates(
     stdin: TextIO,
     stdout: TextIO,
 ) -> argparse.Namespace | None:
-    """引导缺失类别的模板，并写入 flow-state 锁定。
+    """引导缺失类别的模板，把用户选择拼进 ``args.template``。
+
+    本层不落盘：单次流程的模板选择由 agent 正文「第 0 步解析一次并全文加载」
+    约束，同名流程状态文件（``*-flow-state.json``）已随 flow_state 模块删除。
 
     Args:
         error: 决策异常，携带候选清单与缺失类别。
@@ -184,26 +186,17 @@ def _guide_templates(
     Raises:
         EOFError: 输入提前结束。
         ValueError: 用户输入无法解析为候选。
-        Blocked: flow-state 损坏或写入失败。
-        OSError: 锁定文件不可读写。
     """
     missing = _missing_template_kinds(error.data)
     if not missing:
         return None
-    workspace = _workspace(args)
-    doc_path = _doc_path(error.data)
     values = list(_existing_templates(args))
     for kind in missing:
-        locked = flow_state.read(workspace, kind, doc_path=doc_path)
-        if locked is not None:
-            label = locked
-        else:
-            labels = _template_choices(error.data, kind)
-            if not labels:
-                return None
-            _print_template_choices(stdout, error.data, kind, labels)
-            label = _select(_read_line(stdin), labels, multi=False)[0]
-            flow_state.lock(workspace, kind, label, doc_path=doc_path)
+        labels = _template_choices(error.data, kind)
+        if not labels:
+            return None
+        _print_template_choices(stdout, error.data, kind, labels)
+        label = _select(_read_line(stdin), labels, multi=False)[0]
         values.append(kind + ":" + label)
     patched = copy.copy(args)
     patched.template = values
@@ -358,32 +351,6 @@ def _existing_templates(args: argparse.Namespace) -> tuple[str, ...]:
     if isinstance(declared, str):
         return (declared,) if declared.strip() else ()
     return tuple(str(item).strip() for item in declared if str(item).strip())
-
-
-def _workspace(args: argparse.Namespace) -> Path:
-    """解析工作区路径。
-
-    Args:
-        args: 已解析参数。
-
-    Returns:
-        工作区绝对路径。
-    """
-    declared = getattr(args, "workspace", None)
-    return Path(declared).resolve() if declared else Path.cwd().resolve()
-
-
-def _doc_path(data: Mapping[str, Any]) -> Path | None:
-    """取决策元数据中的流程文档目录。
-
-    Args:
-        data: 决策元数据。
-
-    Returns:
-        显式文档目录；未提供时为 None。
-    """
-    project = data.get("project")
-    return Path(str(project)).resolve() if project is not None else None
 
 
 def _print_choices(stdout: TextIO, prompt: str, choices: Sequence[str]) -> None:

@@ -51,27 +51,26 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertIsNone(omitted[0]["to"], "省略后的取值记为 None")
         self.assertTrue(omitted[0]["reason"], "省略必须写明原因")
 
-    def test_opencode_uses_native_fields_and_path_permission(self) -> None:
+    def test_opencode_v2_uses_description_mode_and_permissions_rules(self) -> None:
         result = self.map("opencode", "dev-code")
         fields = result["fields"]
 
-        self.assertEqual(fields["name"], "dev-code")
+        self.assertNotIn("name", fields, "V2 agent ID 由文件路径推导，成品不写 name")
         self.assertEqual(fields["mode"], "subagent", "OpenCode 原生 mode 必须原样保留")
-        self.assertEqual(fields["temperature"], 0.3, "OpenCode 原生 temperature 不降级")
+        self.assertNotIn("temperature", fields, "V2 无 temperature，用工具默认")
+        self.assertNotIn("tools", fields, "V2 工具访问由 permissions 表达")
         self.assertEqual(
-            set(fields["permission"]),
-            {"edit", "bash"},
-            "路径级权限只写 edit / bash 两组规则",
-        )
-        self.assertEqual(fields["permission"]["edit"], {"*": "allow"})
-        self.assertFalse(fields["tools"]["task"], "显式关闭的语义工具需写成 false")
-        self.assertNotIn(
-            "skill", fields["tools"], "本工具无对应工具名时不得写入伪字段"
+            fields["permissions"],
+            [
+                {"action": "edit", "resource": "*", "effect": "allow"},
+                {"action": "shell", "resource": "*", "effect": "allow"},
+            ],
+            "路径级规则展开为 action/resource/effect 规则表",
         )
         self.assertEqual(
-            [item["field"] for item in result["downgrades"]],
-            ["tools.skill"],
-            "仅 skill 能力无对应工具名需回报降级",
+            {item["field"] for item in result["downgrades"]},
+            {"name", "temperature", "tools"},
+            "省略 name / temperature / tools 必须逐项回报",
         )
 
     def test_claude_code_maps_temperature_band_to_effort(self) -> None:
@@ -101,8 +100,10 @@ class AdapterMappingTests(unittest.TestCase):
         reported = {item["field"] for item in result["downgrades"]}
 
         self.assertNotIn("mode", reported, "主/子语义与原值一致，不算降级")
-        self.assertNotIn("temperature", reported, "原生支持，不算降级")
-        self.assertNotIn("permission", reported, "路径级原生保留，不算降级")
+        self.assertNotIn(
+            "permission", reported, "路径规则按声明顺序展开，不算降级"
+        )
+        self.assertIn("name", reported, "V2 省略 name 必须回报")
 
     def test_field_order_follows_semantic_fields(self) -> None:
         for tool in TOOLS:
@@ -128,10 +129,14 @@ class AdapterMappingTests(unittest.TestCase):
 
     def test_every_tool_maps_every_declared_agent(self) -> None:
         for tool in TOOLS:
+            manifest = self.manifests[tool]
             for agent in adapters.declared_agents(self.header_spec):
                 with self.subTest(tool=tool, agent=agent):
                     result = self.map(tool, agent)
-                    self.assertIn("name", result["fields"], "name 是所有工具的必填字段")
+                    if "name" in manifest["field_map"]:
+                        self.assertIn(
+                            "name", result["fields"], "声明了 name 的工具必须写入"
+                        )
                     self.assertIn("description", result["fields"])
                     for item in result["downgrades"]:
                         self.assertTrue(item["reason"], "每条降级都必须带原因")
@@ -168,6 +173,114 @@ class AdapterMappingTests(unittest.TestCase):
                 self.manifests["opencode"], self.header_spec, "dev-test"
             )
         self.assertIn("header_spec_missing_agent", str(context.exception))
+
+
+class MapRoleTests(unittest.TestCase):
+    """name 可省略与 permissions 规则表两项能力（OpenCode V2 的前置能力）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+
+    def v2_manifest(self, **permission_policy: Any) -> dict[str, Any]:
+        """构造声明 name=omit 与 permission=rules 的 manifest。
+
+        Args:
+            **permission_policy: 覆盖 ``downgrade.permission`` 的字段。
+
+        Returns:
+            可直接传给 ``map_role`` 的 manifest。
+        """
+        manifest = copy.deepcopy(adapters.load_manifest("opencode"))
+        manifest["field_map"].pop("name", None)
+        manifest["downgrade"]["name"] = {
+            "strategy": "omit",
+            "reason": "agent ID 由文件路径推导",
+        }
+        policy: dict[str, Any] = {
+            "strategy": "rules",
+            "level_map": {
+                "unrestricted": "allow",
+                "workspace_write": "allow",
+                "docs_only": "deny",
+                "read_only": "deny",
+            },
+        }
+        policy.update(permission_policy)
+        manifest["downgrade"]["permission"] = policy
+        return manifest
+
+    def test_name_omit_and_permission_rules(self) -> None:
+        manifest = self.v2_manifest()
+        role = adapters.role_of(self.header_spec, "prd-flow")
+
+        result = adapters.map_role(manifest, role)
+
+        self.assertNotIn("name", result["fields"], "name=omit 时成品不得写 name")
+        self.assertEqual(result["fields"]["description"], role["description"])
+        self.assertIn(
+            "name",
+            [item["field"] for item in result["downgrades"]],
+            "省略 name 必须回报降级记录",
+        )
+        rules = result["fields"]["permissions"]
+        self.assertEqual(
+            rules,
+            [
+                {"action": "edit", "resource": "*", "effect": "deny"},
+                {"action": "edit", "resource": "**/clarify.md", "effect": "allow"},
+                {"action": "edit", "resource": "**/prd.md", "effect": "allow"},
+                {"action": "edit", "resource": "**/prd-review.md", "effect": "allow"},
+                {
+                    "action": "edit",
+                    "resource": "**/prd-flow-state.json",
+                    "effect": "allow",
+                },
+                {"action": "shell", "resource": "*", "effect": "allow"},
+            ],
+            "路径规则按声明顺序展开，bash 映射为 shell",
+        )
+
+    def test_permission_rules_fall_back_to_level_map_per_group(self) -> None:
+        manifest = self.v2_manifest()
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-design"))
+        role["permission"] = {"level": "docs_only", "edit": {}, "bash": {}}
+
+        result = adapters.map_role(manifest, role)
+
+        self.assertEqual(
+            result["fields"]["permissions"],
+            [
+                {"action": "edit", "resource": "*", "effect": "deny"},
+                {"action": "shell", "resource": "*", "effect": "deny"},
+            ],
+            "两组都无路径规则时按动作分别回退 level_map 的通配规则",
+        )
+        self.assertIn(
+            "permission",
+            [item["field"] for item in result["downgrades"]],
+            "通配回退必须回报降级记录",
+        )
+
+    def test_permission_rules_fallback_fills_only_missing_group(self) -> None:
+        manifest = self.v2_manifest()
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-design"))
+        role["permission"] = {
+            "level": "docs_only",
+            "edit": {"**/design.md": "allow"},
+            "bash": {},
+        }
+
+        result = adapters.map_role(manifest, role)
+
+        self.assertEqual(
+            result["fields"]["permissions"],
+            [
+                {"action": "edit", "resource": "**/design.md", "effect": "allow"},
+                {"action": "shell", "resource": "*", "effect": "deny"},
+            ],
+            "已声明的一组保持路径规则，缺规则的一组单独回退，不得整组丢弃",
+        )
 
 
 class ManifestLoadingTests(unittest.TestCase):
@@ -242,7 +355,7 @@ class DiscoveryTests(unittest.TestCase):
 
         result = adapters.discovery_dir(self.manifest, "user", home=home)
 
-        self.assertEqual(result, home / ".opencode" / "agents")
+        self.assertEqual(result, home / ".config" / "opencode" / "agents")
         self.assertTrue(str(result).startswith(str(home)), "必须落在注入的主目录内")
 
     def test_project_discovery_is_relative(self) -> None:

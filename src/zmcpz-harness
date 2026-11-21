@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 # zmcpz-harness Unix 入口：定位解释器后转发 scripts/harness.py，不含业务逻辑。
-# 定位顺序：用户级基地 <home>/.zmcpz-harness/.venv/bin/python（需 3.11+）
+# 定位顺序：用户级基地 <home>/.zmcpz-harness/.venv/bin/python（需 3.11+ 且可导入
+#   yaml/jsonschema，半坏 venv 交给 bootstrap 对齐或阻断）
 #   → 系统 python3 / python 启动 bootstrap.py 接管（建 venv、装依赖、re-exec）。
-# 运行解释器由 .venv 唯一确定，不再读取历史运行配置文件。
+# 系统解释器只做引导，因此系统侧探测仅校验版本，不要求第三方依赖。
 set -u
 
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -13,13 +14,14 @@ HOME_ROOT=${ZMCPZ_HARNESS_HOME:-${HOME:-}}
 BASE_DIR="$HOME_ROOT/.zmcpz-harness"
 VENV_PY="$BASE_DIR/.venv/bin/python"
 VERSION_PROBE='import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
+RUNTIME_PROBE='import sys, yaml, jsonschema; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 
 if [ ! -f "$HARNESS_PY" ] || [ ! -f "$BOOTSTRAP_PY" ]; then
     printf 'zmcpz-harness: 缺少内部实现 %s，请重新获取发布包。\n' "$SCRIPTS_DIR" >&2
     exit 1
 fi
 
-if [ -x "$VENV_PY" ] && "$VENV_PY" -c "$VERSION_PROBE" >/dev/null 2>&1; then
+if [ -x "$VENV_PY" ] && "$VENV_PY" -c "$RUNTIME_PROBE" >/dev/null 2>&1; then
     exec "$VENV_PY" -X utf8 "$HARNESS_PY" "$@"
 fi
 

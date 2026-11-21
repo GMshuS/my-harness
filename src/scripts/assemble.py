@@ -39,8 +39,10 @@ FRONTMATTER_DELIMITER = "---"
 BODY_HEAD_SEPARATOR = "\n\n"
 BODY_FRONTMATTER_MARK = "---"
 
-# 成品必备字段：任何工具都必须能承载 name / description（adapters 亦已校验 field_map）。
-REQUIRED_FIELDS = ("name", "description")
+# 成品必备字段：description 恒必填；name 仅在 manifest 的 field_map 声明时必填
+# （OpenCode V2 由文件路径推导 agent ID，成品不再写 name）。
+REQUIRED_FIELDS = ("description",)
+TOML_HEAD_FIELDS = ("name", "description")
 # 路径安全：agent 名不得含分隔符，防拼出目录外的路径。
 PATH_SEPARATORS = ("/", "\\", "..")
 # TOML 裸键允许的字符集；不满足时按键名字符串输出。
@@ -156,7 +158,7 @@ def render(manifest: dict[str, Any], fields: dict[str, Any], body: str) -> str:
         Blocked: 格式未登记、必需字段缺失、正文为空或自带 frontmatter、字段类型无法序列化。
     """
     text = _normalize_body(body)
-    _validate_fields(fields)
+    _validate_fields(manifest, fields)
     ordered = ordered_fields(manifest, fields)
     if manifest["format"] == MARKDOWN_FORMAT:
         return _render_markdown(ordered, text)
@@ -232,16 +234,23 @@ def _validate_agent_name(agent: str) -> None:
         raise Blocked("invalid_agent_name: " + str(agent))
 
 
-def _validate_fields(fields: dict[str, Any]) -> None:
+def _validate_fields(manifest: dict[str, Any], fields: dict[str, Any]) -> None:
     """校验成品必备字段存在。
 
+    ``description`` 恒必填；``name`` 仅在 manifest 的 ``field_map`` 声明时必填，
+    避免 OpenCode V2 成品（由文件路径推导 agent ID）被误判缺字段。
+
     Args:
+        manifest: 已校验的工具 manifest。
         fields: 工具字段字典。
 
     Raises:
-        Blocked: 缺 ``name`` 或 ``description``。
+        Blocked: 缺 ``description``，或 field_map 声明了 ``name`` 却未产出。
     """
-    for name in REQUIRED_FIELDS:
+    required = list(REQUIRED_FIELDS)
+    if "name" in (manifest.get("field_map") or {}):
+        required.append("name")
+    for name in required:
         if not fields.get(name):
             raise Blocked("adapter_missing_field: " + name)
 
@@ -305,8 +314,8 @@ def _render_toml(
 
 def _toml_ordered(ordered: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
     """把 name / description 提到最前，其余保持既有顺序（TOML 惯例）。"""
-    head = [(name, value) for name, value in ordered if name in REQUIRED_FIELDS]
-    tail = [(name, value) for name, value in ordered if name not in REQUIRED_FIELDS]
+    head = [(name, value) for name, value in ordered if name in TOML_HEAD_FIELDS]
+    tail = [(name, value) for name, value in ordered if name not in TOML_HEAD_FIELDS]
     return head + tail
 
 

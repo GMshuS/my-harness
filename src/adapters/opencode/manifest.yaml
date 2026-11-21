@@ -1,45 +1,40 @@
 # OpenCode 适配清单（工具格式层）：只描述「本工具长什么样」，不含任何角色语义。
 # 字段约定见 ../README.md；adapters.py 只读本文件，不写 `if tool == "opencode"` 式分支。
+# 本清单按 OpenCode V2 声明：agent ID 由文件路径推导、权限用 permissions 规则表。
 schema: adapter-manifest/v1
 tool: opencode
 display: OpenCode
 format: md
 extension: .md
 
-# 发现目录：user 级本期实际写入；project 级仅登记（本期不落地）。
+# 发现目录：V2 user 级落在 ~/.config/opencode/agents（agent ID 为文件名，不含 name 字段）；
+# project 级本期仅登记（不落地）。
 discovery:
-  user: ~/.opencode/agents
+  user: ~/.config/opencode/agents
   project: .opencode/agents
 
 # 语义键 → 本工具 frontmatter 字段名；未列出的语义键由 downgrade 处理。
+# V2 无 name / temperature / tools 字段：ID 由路径推导、温度用工具默认、工具访问由 permissions 表达。
 field_map:
-  name: name
   description: description
   mode: mode
-  temperature: temperature
-  tools: tools
-  permission: permission
+  permission: permissions
 
 # 工具级固定字段：与角色无关，原样写入每个成品 frontmatter。
 fixed: {}
 
-# 工具名映射：header-spec 的语义工具键 → 本工具工具键（null 表示本工具无对应能力）。
+# 工具名映射：V2 不再写 tools 字段，语义工具键统一由 downgrade.tools 省略并回报。
 tools:
-  style: booleans
-  names:
-    read: read
-    write: write
-    edit: edit
-    bash: bash
-    webfetch: webfetch
-    task: task
-    skill: null
+  style: omit
 
 # 降级策略：命中即执行映射并回报 downgrades[]，不静默丢弃。
 downgrade:
+  name:
+    strategy: omit
+    reason: OpenCode V2 由文件路径推导 agent ID，成品不再写 name
   temperature:
-    strategy: keep
-    reason: OpenCode 原生支持 temperature，无需降级
+    strategy: omit
+    reason: OpenCode V2 agent 声明无 temperature 字段，改由工具默认值决定
   mode:
     strategy: map
     field: mode
@@ -47,22 +42,27 @@ downgrade:
       primary: primary
       subagent: subagent
   permission:
-    strategy: path
-    reason: OpenCode 支持路径级 permission 对象，header-spec 的 edit/bash 规则原样写入
+    strategy: rules
+    reason: OpenCode V2 用 permissions 规则表（最后匹配者胜），路径规则按声明顺序原样写入
+    level_map:
+      unrestricted: allow
+      workspace_write: allow
+      docs_only: ask
+      read_only: deny
   tools:
-    strategy: booleans
-    reason: "OpenCode 用 {工具键: true} 形式开关工具"
+    strategy: omit
+    reason: OpenCode V2 无 tools 字段，工具访问由 permissions 规则表表达
 
 capability:
   mode: native
-  temperature: native
+  temperature: omit
   permission: native
-  tools: native
+  tools: omit
 
 notes:
   verified: false
   sources:
     - https://opencode.ai/docs/agents/
   pending:
-    - user 级发现目录 ~/.opencode/agents 的确切路径需实测（含 Windows 下是否同样落在用户主目录）
-    - skill 语义键在 OpenCode 中的等效工具名未查证，当前按无对应能力处理（降级为省略）
+    - user 级发现目录 ~/.config/opencode/agents 的确切路径需实测（含 Windows 下是否同样落在用户主目录）
+    - permissions 规则表的字段名（action / resource / effect）需按目标版本实测确认

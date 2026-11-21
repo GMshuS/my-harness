@@ -1,4 +1,4 @@
-"""install 用例：三层落盘、多工具组装、归属清单、dry-run 与冲突保护。
+"""install 用例：基地只存状态、多工具组装、归属清单、dry-run 与冲突保护。
 
 发布包用「复制真实 agents/adapters/templates + 最小 scripts 占位」构造：
 真实数据目录保证组装链路被真数据驱动，最小 scripts 不含旧版 `_vendor`
@@ -131,7 +131,7 @@ class InstallTestBase(unittest.TestCase):
 
 
 class InstallLayoutTests(InstallTestBase):
-    """三层落盘结果：基地内容、四工具成品、运行配置与归属清单。"""
+    """安装结果：基地只存状态、四工具成品与归属清单。"""
 
     def test_install_writes_four_tool_agents_and_manifest(self) -> None:
         result = install_with(self.package)
@@ -141,13 +141,11 @@ class InstallLayoutTests(InstallTestBase):
         self.assertFalse(result["unchanged"])
         self.assertEqual(result["conflicts"], [])
 
-        # 第二层：用户级基地。
-        self.assertTrue((self.base / "VERSION").is_file())
-        self.assertTrue((self.base / "agents" / "header-spec.yaml").is_file())
-        manifest_path = self.base / "adapters" / "opencode" / "manifest.yaml"
-        self.assertTrue(manifest_path.is_file())
-        self.assertTrue((self.base / "scripts" / "harness.py").is_file())
-        self.assertTrue((self.base / "templates").is_dir())
+        # 第二层：用户级基地只存状态（归属清单 + 备份），不再落盘发布包代码。
+        self.assertTrue(
+            (self.base / installation.MANIFEST_NAME).is_file(),
+            "基地必须写入归属清单",
+        )
         self.assertFalse(
             (self.base / "runtime.local.json").exists(),
             "运行依赖已改由 .venv 承载，基地不再写 runtime.local.json",
@@ -164,32 +162,50 @@ class InstallLayoutTests(InstallTestBase):
                 )
         self.assertEqual(len(result["agents"]), AGENT_COUNT * len(TOOLS))
 
-        # 归属清单。
+        # 归属清单只存状态字段。
         manifest = self.manifest()
         self.assertEqual(manifest["version"], VERSION_TEXT)
         self.assertEqual(manifest["tools"], list(TOOLS))
         self.assertEqual(sorted(manifest["assembly"]), sorted(TOOLS))
         self.assertEqual(len(manifest["assembly"]["codex"]), AGENT_COUNT)
-        self.assertIn("scripts/harness.py", manifest["files"])
-        self.assertNotIn("manifest.json", manifest["files"])
 
-    def test_install_writes_base_package_without_caches(self) -> None:
+    def test_manifest_has_no_base_files_section(self) -> None:
         install_with(self.package)
+
         manifest = self.manifest()
-        cached = [rel for rel in manifest["files"] if "__pycache__" in rel]
-        self.assertEqual(cached, [], "基地不得带入缓存文件")
-        self.assertNotIn("scripts/__pycache__/stale.pyc", manifest["files"])
-        self.assertFalse((self.base / "scripts" / "__pycache__").exists())
-        self.assertNotIn(
-            "scripts/_vendor/keep.txt", manifest["files"], "旧版 _vendor 不得随包落盘"
+
+        self.assertEqual(
+            set(manifest),
+            {"version", "tools", "assembly", "installedAt"},
+            "归属清单只允许四个状态字段",
+        )
+        self.assertNotIn("files", manifest, "基地代码副本不再登记")
+        self.assertNotIn("base", manifest, "源包路径不再登记")
+        self.assertTrue(manifest["installedAt"], "安装时间必须记录")
+
+    def test_install_does_not_copy_code_to_base(self) -> None:
+        install_with(self.package)
+
+        for name in ("VERSION", "agents", "adapters", "templates", "scripts"):
+            self.assertFalse(
+                (self.base / name).exists(),
+                "基地不得再落盘发布包代码副本： " + name,
+            )
+        base_files = sorted(
+            path.name for path in self.base.iterdir() if path.is_file()
+        )
+        self.assertEqual(
+            base_files,
+            [installation.MANIFEST_NAME],
+            "基地根下只允许归属清单这一个状态文件",
         )
 
-    def test_install_ignores_vendor_directory_in_package(self) -> None:
+    def test_install_skips_vendor_directory_in_package(self) -> None:
         package = build_package(self.root / "vendor-pkg", with_vendor=True)
-        install_with(package, tools=("opencode",))
-        manifest = self.manifest()
-        self.assertNotIn("scripts/_vendor/keep.txt", manifest["files"])
-        self.assertFalse((self.base / "scripts" / "_vendor").exists())
+        result = install_with(package, tools=("opencode",))
+
+        self.assertEqual(result["fileCounts"]["write"], 0, "基地无代码写项")
+        self.assertFalse((self.base / "scripts").exists())
 
     def test_install_records_assembly_hashes(self) -> None:
         install_with(self.package)
@@ -198,10 +214,6 @@ class InstallLayoutTests(InstallTestBase):
         path = Path(info["path"])
         self.assertTrue(path.is_file())
         self.assertEqual(sha(path.read_bytes()), info["hash"])
-        base_file = self.base / "agents" / "dev-code.md"
-        self.assertEqual(
-            manifest["files"]["agents/dev-code.md"], sha(base_file.read_bytes())
-        )
 
     def test_install_reports_tool_downgrades(self) -> None:
         result = install_with(self.package)
@@ -226,11 +238,13 @@ class InstallDryRunTests(InstallTestBase):
 
         self.assertTrue(result["dryRun"])
         self.assertEqual(result["tools"], ["opencode"])
-        self.assertIn("VERSION", result["files"]["write"])
+        self.assertEqual(
+            result["files"]["write"], [], "基地只存状态，不产生代码写项"
+        )
         self.assertEqual(len(result["agents"]), AGENT_COUNT)
         self.assertIsNone(result["backup"])
         self.assertFalse(self.base.exists(), "dry-run 不得创建基地")
-        self.assertFalse((self.home / ".opencode").exists(), "dry-run 不得写发现目录")
+        self.assertFalse((self.home / ".config").exists(), "dry-run 不得写发现目录")
 
 
 class InstallConflictTests(InstallTestBase):
@@ -261,7 +275,7 @@ class InstallConflictTests(InstallTestBase):
         self.assertEqual(target.read_text(encoding="utf-8"), original)
 
     def test_unowned_agent_file_is_not_taken_over(self) -> None:
-        directory = self.home / ".opencode" / "agents"
+        directory = discovery_path("opencode", "dev-code", self.home).parent
         directory.mkdir(parents=True)
         target = discovery_path("opencode", "dev-code", self.home)
         target.write_text("用户自建内容\n", encoding="utf-8")
@@ -273,7 +287,200 @@ class InstallConflictTests(InstallTestBase):
         self.assertFalse(self.base.exists(), "冲突阻断时不得落盘基地")
 
         install_with(self.package, tools=("opencode",), force=True)
-        self.assertIn("name: dev-code", target.read_text(encoding="utf-8"))
+        self.assertIn("description:", target.read_text(encoding="utf-8"))
+
+
+class SubsetInstallManifestTests(InstallTestBase):
+    """子集安装：归属清单是累计集合，只改写选中成品、不放弃其它登记。"""
+
+    def test_subset_install_keeps_other_agent_registrations(self) -> None:
+        install_with(self.package, tools=("opencode",))
+        declared = adapters.declared_agents(adapters.load_header_spec())
+        body = self.package / "agents" / "prd-flow.md"
+        body.write_text(
+            body.read_text(encoding="utf-8") + "\n子集安装新增段落\n", encoding="utf-8"
+        )
+
+        result = install_with(
+            self.package, tools=("opencode",), agents=("prd-flow",)
+        )
+
+        self.assertFalse(result["unchanged"], "成品内容变化时必须真实写盘")
+        self.assertEqual(len(result["agents"]), 1, "摘要只报本次组装的成品")
+        manifest = self.manifest()
+        self.assertEqual(
+            sorted(manifest["assembly"]["opencode"]),
+            sorted(declared),
+            "子集安装不得抹掉其它 agent 的归属登记",
+        )
+        self.assertEqual(manifest["tools"], ["opencode"])
+
+        again = install_with(self.package, tools=("opencode",), agents=("prd-flow",))
+        self.assertTrue(again["unchanged"], "同子集重跑必须幂等，不反复写盘")
+
+        removed = installation.uninstall(installation.UninstallRequest())
+
+        self.assertTrue(removed["full"])
+        directory = discovery_path("opencode", "prd-flow", self.home).parent
+        self.assertEqual(
+            sorted(path.name for path in directory.iterdir()),
+            [],
+            "全量卸载后工具目录不得残留成品",
+        )
+
+    def test_tool_subset_install_keeps_other_tools_registered(self) -> None:
+        install_with(self.package, tools=("opencode", "codex"))
+
+        result = install_with(self.package, tools=("opencode",))
+
+        self.assertTrue(result["unchanged"], "工具子集安装不改磁盘状态时必须幂等")
+        self.assertEqual(
+            self.manifest()["tools"],
+            ["opencode", "codex"],
+            "工具子集安装不得抹掉其它工具的登记",
+        )
+
+    def test_alternating_tool_subsets_are_unchanged(self) -> None:
+        install_with(self.package, tools=("opencode", "codex"))
+
+        for tools in (("opencode",), ("codex",), ("opencode",)):
+            with self.subTest(tools=tools):
+                result = install_with(self.package, tools=tools)
+                self.assertTrue(result["unchanged"], "交替子集安装不得反复写盘")
+                self.assertIsNone(result["backup"], "交替子集安装不得新增备份")
+                self.assertEqual(
+                    self.manifest()["tools"],
+                    ["opencode", "codex"],
+                    "归属清单的工具顺序必须以旧清单为基准",
+                )
+        backups = list((self.base / installation.BACKUPS_DIR_NAME).iterdir())
+        self.assertEqual(len(backups), 1, "只有首次安装产生备份")
+
+    def test_subset_install_tolerates_manual_edit_on_other_agent(self) -> None:
+        install_with(self.package, tools=("opencode",))
+        declared = adapters.declared_agents(adapters.load_header_spec())
+        edited = discovery_path("opencode", "dev-flow", self.home)
+        edited.write_text(
+            edited.read_text(encoding="utf-8") + "\n人工补充\n", encoding="utf-8"
+        )
+        body = self.package / "agents" / "prd-flow.md"
+        body.write_text(
+            body.read_text(encoding="utf-8") + "\n子集安装新增段落\n", encoding="utf-8"
+        )
+
+        result = install_with(self.package, tools=("opencode",), agents=("prd-flow",))
+
+        self.assertFalse(result["unchanged"], "成品内容变化时必须真实写盘")
+        self.assertEqual(
+            sorted(self.manifest()["assembly"]["opencode"]),
+            sorted(declared),
+            "子集安装不得抹掉其它 agent 的归属登记",
+        )
+        self.assertIn(
+            "人工补充",
+            edited.read_text(encoding="utf-8"),
+            "非目标成品的人工改动必须保留，不得阻断也不得覆盖",
+        )
+        self.assertIn(
+            "子集安装新增段落",
+            discovery_path("opencode", "prd-flow", self.home).read_text(
+                encoding="utf-8"
+            ),
+            "子集安装必须真实写盘",
+        )
+
+    def test_tool_subset_install_tolerates_manual_edit_on_other_tool(self) -> None:
+        install_with(self.package, tools=("opencode", "codex"))
+        edited = discovery_path("opencode", "dev-flow", self.home)
+        edited.write_text(
+            edited.read_text(encoding="utf-8") + "\n人工补充\n", encoding="utf-8"
+        )
+        body = self.package / "agents" / "prd-flow.md"
+        body.write_text(
+            body.read_text(encoding="utf-8") + "\n工具子集新增段落\n", encoding="utf-8"
+        )
+
+        result = install_with(self.package, tools=("codex",))
+
+        self.assertFalse(result["unchanged"], "成品内容变化时必须真实写盘")
+        self.assertEqual(
+            self.manifest()["tools"],
+            ["opencode", "codex"],
+            "工具子集安装不得抹掉其它工具的登记",
+        )
+        self.assertIn(
+            "人工补充",
+            edited.read_text(encoding="utf-8"),
+            "非目标工具成品的人工改动必须保留",
+        )
+        self.assertIn(
+            "工具子集新增段落",
+            discovery_path("codex", "prd-flow", self.home).read_text(encoding="utf-8"),
+            "工具子集安装必须真实写盘",
+        )
+
+    def test_manual_edit_on_target_agent_still_blocks_without_force(self) -> None:
+        install_with(self.package, tools=("opencode",))
+        target = discovery_path("opencode", "prd-flow", self.home)
+        body = self.package / "agents" / "prd-flow.md"
+        body.write_text(
+            body.read_text(encoding="utf-8") + "\n子集安装新增段落\n", encoding="utf-8"
+        )
+        target.write_text(
+            target.read_text(encoding="utf-8") + "\n人工补充\n", encoding="utf-8"
+        )
+
+        with self.assertRaises(Blocked) as blocked:
+            install_with(self.package, tools=("opencode",), agents=("prd-flow",))
+        self.assertTrue(
+            str(blocked.exception).startswith("managed_conflict"),
+            "本次目标成品被人工改动时仍须按归属冲突阻断",
+        )
+
+        result = install_with(
+            self.package, tools=("opencode",), agents=("prd-flow",), force=True
+        )
+        self.assertFalse(result["unchanged"])
+        self.assertNotIn(
+            "人工补充",
+            target.read_text(encoding="utf-8"),
+            "--force 明确覆盖本次目标成品",
+        )
+
+
+class ManifestHashTests(InstallTestBase):
+    """归属清单哈希比对：相对路径按基地目录兜底解析（与 doctor 口径一致）。"""
+
+    def test_hash_issues_resolves_relative_paths_against_base(self) -> None:
+        self.base.mkdir(parents=True)
+        content = b"# fixture\n"
+        (self.base / "fixture.md").write_bytes(content)
+        manifest = {
+            "assembly": {
+                "opencode": {
+                    "fixture": {"path": "fixture.md", "hash": sha(content)}
+                }
+            }
+        }
+
+        self.assertEqual(
+            installation.hash_issues(self.base, manifest),
+            [],
+            "相对路径必须按基地目录解析，不得按当前工作目录误报",
+        )
+
+        absent = {
+            "assembly": {
+                "opencode": {
+                    "fixture": {"path": "absent.md", "hash": sha(content)}
+                }
+            }
+        }
+        self.assertEqual(
+            [item["path"] for item in installation.hash_issues(self.base, absent)],
+            [str(self.base / "absent.md")],
+            "解析后的路径必须是基地内的绝对路径",
+        )
 
 
 class InstallGuardTests(InstallTestBase):
@@ -362,7 +569,7 @@ class InstallCommandTests(InstallTestBase):
 
 
 class InstallTests(unittest.TestCase):
-    """命令层参数统一、摘要瘦身、vendor/runtime 清理与 agent 筛选。"""
+    """命令层参数统一、摘要瘦身、运行环境清理与 agent 筛选。"""
 
     def test_package_has_no_vendor_or_runtime_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -384,10 +591,13 @@ class InstallTests(unittest.TestCase):
                 (base / "runtime.local.json").exists(),
                 "基地不得再生成 runtime.local.json",
             )
-            self.assertFalse((base / "scripts" / "_vendor").exists())
-            self.assertNotIn("scripts/_vendor/keep.txt", result["files"]["write"])
+            self.assertFalse(
+                (base / "scripts").exists(),
+                "基地不得落盘脚本副本（_vendor 已改由 .venv 承载）",
+            )
+            self.assertEqual(result["fileCounts"]["write"], 0)
 
-    def test_summary_hides_file_list_without_verbose(self) -> None:
+    def test_summary_reports_no_base_file_writes(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             home = root / "home"
@@ -402,14 +612,12 @@ class InstallTests(unittest.TestCase):
                     )
                 )
         counts = result["fileCounts"]
-        self.assertGreater(counts["write"], 0)
-        self.assertEqual(counts["write"], len(result["files"]["write"]))
-        self.assertEqual(counts["unchanged"], len(result["files"]["unchanged"]))
+        self.assertEqual(
+            set(counts.values()), {0}, "基地只存状态，文件计数恒为 0"
+        )
         plain = render.human_summary("install", "passed", [], result)
-        self.assertIn("文件：", plain)
-        self.assertNotIn("写入 VERSION", plain, "非 verbose 摘要不得展开文件明细")
-        verbose = render.human_summary("install", "passed", [], result, verbose=True)
-        self.assertIn("写入 VERSION", verbose, "verbose 摘要必须展开文件明细")
+        self.assertNotIn("文件：", plain, "无基地写项时摘要不显示文件行")
+        self.assertIn("成品：", plain)
 
     def test_agent_prefix_and_default_all(self) -> None:
         declared = adapters.declared_agents(adapters.load_header_spec())
@@ -565,7 +773,7 @@ class InstallVenvTests(unittest.TestCase):
             return 0
 
         hooks = bootstrap.BootstrapHooks(
-            lambda _path: exists, create_venv, install, reexec
+            lambda _path: exists, lambda _path: True, create_venv, install, reexec
         )
         return hooks, calls
 

@@ -1,5 +1,7 @@
 # zmcpz-harness PowerShell entry: prefer the .venv interpreter, forward to scripts\harness.py.
-# Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe -> py -3 / python + bootstrap.py.
+# Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe (3.11+ with yaml/jsonschema;
+# a half-broken venv falls through to bootstrap) -> py -3 / python + bootstrap.py.
+# System interpreters only bootstrap, so their probe checks the version only.
 # ASCII only on purpose: PowerShell reads BOM-less scripts as ANSI, so Chinese text would be
 # garbled in a GBK console (Python side keeps Chinese messages via UTF-8 output).
 $ErrorActionPreference = 'Stop'
@@ -9,6 +11,7 @@ $scriptsDir = Join-Path $selfDir 'scripts'
 $harnessPy = Join-Path $scriptsDir 'harness.py'
 $bootstrapPy = Join-Path $scriptsDir 'bootstrap.py'
 $probe = 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
+$runtimeProbe = 'import sys, yaml, jsonschema; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 
 if (-not (Test-Path -LiteralPath $harnessPy -PathType Leaf)) {
     [Console]::Error.WriteLine("zmcpz-harness: missing internal script $harnessPy, re-fetch the release package.")
@@ -22,10 +25,11 @@ if (-not (Test-Path -LiteralPath $bootstrapPy -PathType Leaf)) {
 function Test-PythonCandidate {
     param(
         [string]$Command,
-        [string[]]$Prefix
+        [string[]]$Prefix,
+        [string]$Code = $probe
     )
     if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) { return $false }
-    & $Command @Prefix -c $probe 2>$null | Out-Null
+    & $Command @Prefix -c $Code 2>$null | Out-Null
     return ($LASTEXITCODE -eq 0)
 }
 
@@ -39,7 +43,7 @@ $prefix = @()
 $target = $harnessPy
 
 if ($venvPy -and (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
-    if (Test-PythonCandidate -Command $venvPy -Prefix @()) { $python = $venvPy }
+    if (Test-PythonCandidate -Command $venvPy -Prefix @() -Code $runtimeProbe) { $python = $venvPy }
 }
 
 if (-not $python) {

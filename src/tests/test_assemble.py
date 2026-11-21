@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import tempfile
 import tomllib
 import unittest
@@ -103,8 +104,9 @@ class AssembleBaselineTests(unittest.TestCase):
         content = self.product("opencode")["content"]
 
         fields = self.frontmatter(content)
-        self.assertEqual(fields["name"], AGENT)
+        self.assertNotIn("name", fields, "OpenCode V2 由路径推导 agent ID")
         self.assertTrue(fields["description"], "description 必填")
+        self.assertEqual(fields["mode"], "subagent", "mode 原样写入")
         body = content.partition("\n---\n")[2]
         self.assertTrue(body.startswith("\n# 角色：测试正文"), "frontmatter 与正文之间留一个空行")
 
@@ -144,6 +146,17 @@ class AssembleBaselineTests(unittest.TestCase):
             medium["model_reasoning_effort"], "medium", "dev-design 温度 0.5 落 medium 档"
         )
         self.assertEqual(low["sandbox_mode"], "workspace-write", "权限级别降级为 sandbox_mode")
+
+    def test_name_is_optional_when_manifest_omits_it(self) -> None:
+        manifest = copy.deepcopy(self.manifests["opencode"])
+
+        product = assemble.assemble_agent(
+            manifest, self.header_spec, AGENT, BODY, self.home
+        )
+
+        fields = self.frontmatter(product["content"])
+        self.assertNotIn("name", fields, "field_map 未声明 name 时成品不得写 name")
+        self.assertTrue(fields["description"], "description 仍是必填字段")
 
     def test_product_path_uses_discovery_user_directory(self) -> None:
         product = self.product("opencode")
@@ -273,6 +286,17 @@ class AssembleGuardTests(unittest.TestCase):
                 agents=["no-such-agent"],
             )
         self.assertIn("header_spec_missing_agent", str(caught.exception))
+
+    def test_name_required_only_when_declared_in_field_map(self) -> None:
+        codex = adapters.load_manifest("codex")
+        with self.assertRaises(Blocked) as caught:
+            assemble.render(codex, {"description": "y"}, "# x\n")
+        self.assertIn("adapter_missing_field: name", str(caught.exception))
+
+        rendered = assemble.render(
+            self.manifest, {"description": "y", "mode": "subagent"}, "# x\n"
+        )
+        self.assertNotIn("name:", rendered, "field_map 未声明 name 时不得要求该字段")
 
     def test_unsupported_toml_value_blocks(self) -> None:
         manifest = dict(adapters.load_manifest("codex"))

@@ -172,12 +172,14 @@ def _file_lines(data: Mapping[str, Any], *, verbose: bool) -> list[str]:
         verbose: 是否展开逐项明细。
 
     Returns:
-        摘要行列表。
+        摘要行列表；分节字典全为空时（基地只存状态、不再落盘代码）不输出文件行。
     """
     files = data.get("files")
     if files is None:
         return []
     if isinstance(files, Mapping):
+        if not any(files.get(key) for key in FILE_SECTIONS):
+            return []
         parts = [
             FILE_LABELS[key] + " " + str(len(files.get(key) or []))
             for key in FILE_SECTIONS

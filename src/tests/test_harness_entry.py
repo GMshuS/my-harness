@@ -371,6 +371,32 @@ class EntryScriptTests(unittest.TestCase):
             text = (SRC_DIR / name).read_text(encoding="utf-8")
             self.assertIn(".venv\\Scripts\\python.exe", text)
 
+    def test_probe_imports_third_party_dependencies(self) -> None:
+        # 半坏 venv（有解释器但缺 yaml/jsonschema）必须落到 bootstrap 分支；
+        # 系统解释器只做引导，其探测仍只校验版本（否则首装必然失败）。
+        runtime_vars = {
+            "zmcpz-harness": "RUNTIME_PROBE",
+            "zmcpz-harness.cmd": "RUNTIME_PROBE",
+            "zmcpz-harness.ps1": "runtimeProbe",
+        }
+        venv_checks = {
+            "zmcpz-harness": '"$RUNTIME_PROBE"',
+            "zmcpz-harness.cmd": '"%RUNTIME_PROBE%"',
+            "zmcpz-harness.ps1": "-Code $runtimeProbe",
+        }
+        for name, token in runtime_vars.items():
+            text = (SRC_DIR / name).read_text(encoding="utf-8")
+            self.assertIn(
+                "yaml, jsonschema", text, name + " 运行期探测必须导入第三方依赖"
+            )
+            self.assertIn("import sys; raise SystemExit", text)
+            self.assertIn(token, text, name + " 必须声明运行期探测变量")
+            self.assertIn(
+                venv_checks[name],
+                text,
+                name + " 的 .venv 探测必须使用运行期探测（含第三方依赖）",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
