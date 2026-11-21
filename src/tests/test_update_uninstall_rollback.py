@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import adapters
 import installation
+import render
 from common import Blocked, sha
 
 SRC_DIR = Path(__file__).resolve().parents[1]
@@ -47,9 +48,8 @@ def build_package(root: Path, version: str = VERSION_TEXT, marker: str = "") -> 
     for name in PACKAGE_COPY_DIRS:
         shutil.copytree(SRC_DIR / name, package / name, dirs_exist_ok=True)
     scripts = package / "scripts"
-    (scripts / "_vendor").mkdir(parents=True, exist_ok=True)
+    scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "harness.py").write_text("# 占位入口\n", encoding="utf-8")
-    (scripts / "_vendor" / "keep.txt").write_text("vendor\n", encoding="utf-8")
     (package / "VERSION").write_text(version + "\n", encoding="utf-8")
     if marker:
         body = package / "agents" / "dev-code.md"
@@ -114,6 +114,21 @@ class WriteCommandBase(unittest.TestCase):
         """返回最近一次备份目录。"""
         backups = sorted((self.base / installation.BACKUPS_DIR_NAME).iterdir())
         return backups[-1]
+
+    def create_runtime_dirs(self) -> tuple[Path, Path]:
+        """在基地内造出 .venv 与 logs 目录。
+
+        Returns:
+            ``(.venv 目录, 日志文件路径)``。
+        """
+        venv = self.base / installation.VENV_DIR_NAME
+        (venv / "Lib" / "site-packages").mkdir(parents=True, exist_ok=True)
+        (venv / "pyvenv.cfg").write_text("home = fixture\n", encoding="utf-8")
+        logs = self.base / installation.LOGS_DIR_NAME
+        logs.mkdir(exist_ok=True)
+        log_file = logs / "install-run.jsonl"
+        log_file.write_text("{}\n", encoding="utf-8")
+        return venv, log_file
 
 
 class UpdateTests(WriteCommandBase):
@@ -239,6 +254,44 @@ class UninstallTests(WriteCommandBase):
                 if item["tool"] == "codex"
             ][:1],
             ["remove"],
+        )
+
+    def test_full_uninstall_removes_venv_keeps_logs(self) -> None:
+        venv, log_file = self.create_runtime_dirs()
+
+        result = installation.uninstall(installation.UninstallRequest())
+
+        self.assertTrue(result["full"])
+        self.assertTrue(result["venv"]["removed"])
+        self.assertFalse(venv.exists(), "全量卸载必须删除基地 .venv")
+        self.assertTrue(log_file.exists(), "logs/ 必须保留以便卸载后追溯")
+        self.assertTrue(result["logsKept"])
+        self.assertIn("重新 install", result["hint"])
+        human = render.human_summary("uninstall", "passed", [], result)
+        self.assertIn("重新 install", human)
+
+    def test_partial_uninstall_keeps_venv(self) -> None:
+        venv, log_file = self.create_runtime_dirs()
+
+        result = installation.uninstall(
+            installation.UninstallRequest(tools=("codex",), scope="partial")
+        )
+
+        self.assertFalse(result["full"])
+        self.assertFalse(result["venv"]["removed"])
+        self.assertTrue(venv.exists())
+        self.assertTrue(log_file.exists())
+
+    def test_uninstall_rejects_invalid_scope(self) -> None:
+        with self.assertRaises(Blocked) as blocked:
+            installation.uninstall(installation.UninstallRequest(scope="side"))
+        self.assertTrue(str(blocked.exception).startswith("invalid_uninstall_scope"))
+
+    def test_partial_uninstall_requires_tools(self) -> None:
+        with self.assertRaises(Blocked) as blocked:
+            installation.uninstall(installation.UninstallRequest(scope="partial"))
+        self.assertTrue(
+            str(blocked.exception).startswith("partial_uninstall_requires_tools")
         )
 
     def test_uninstall_preserves_modified_agent(self) -> None:
@@ -400,7 +453,7 @@ class WriteCommandCliTests(WriteCommandBase):
 
     def test_update_command_returns_json_and_exit_0(self) -> None:
         completed = self.run_cli(
-            "update", "--dry-run", "--tool", "opencode", "--package", str(self.package)
+            "update", "--dry-run", "--tools", "opencode", "--package", str(self.package)
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         payload = json.loads(completed.stdout)
@@ -409,7 +462,7 @@ class WriteCommandCliTests(WriteCommandBase):
         self.assertEqual(payload["data"]["mode"], "update")
 
     def test_uninstall_command_dry_run_exit_0(self) -> None:
-        completed = self.run_cli("uninstall", "--dry-run", "--tool", "codex")
+        completed = self.run_cli("uninstall", "--dry-run", "--tools", "codex")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         payload = json.loads(completed.stdout)
         self.assertEqual(payload["operation"], "uninstall")

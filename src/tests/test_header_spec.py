@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import yaml
 
@@ -64,20 +64,26 @@ class HeaderSpecTests(unittest.TestCase):
     def test_description_is_non_empty_chinese_text(self) -> None:
         for agent_name, role in self.agents.items():
             description = role["description"]
-            self.assertIsInstance(description, str, agent_name + " 的 description 必须是字符串")
+            self.assertIsInstance(
+                description, str, agent_name + " 的 description 必须是字符串"
+            )
             self.assertTrue(description.strip(), agent_name + " 的 description 不能为空")
 
     def test_tools_use_declared_vocabulary_only(self) -> None:
         for agent_name, role in self.agents.items():
             unknown = set(role["tools"]) - set(self.vocabulary)
-            self.assertEqual(unknown, set(), agent_name + " 使用了未声明的工具键： " + str(unknown))
+            self.assertEqual(
+                unknown, set(), agent_name + " 使用了未声明的工具键： " + str(unknown)
+            )
             for key, enabled in role["tools"].items():
                 self.assertIsInstance(enabled, bool, agent_name + "." + key + " 必须是布尔值")
 
     def test_permission_level_is_declared_in_vocabulary(self) -> None:
         for agent_name, role in self.agents.items():
             level = role["permission"]["level"]
-            self.assertIn(level, self.levels, agent_name + " 的 permission.level 未在词汇表声明")
+            self.assertIn(
+                level, self.levels, agent_name + " 的 permission.level 未在词汇表声明"
+            )
 
     def test_permission_declares_path_rules(self) -> None:
         for agent_name, role in self.agents.items():

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import yaml
 
@@ -38,7 +38,9 @@ class ManifestStructureTests(unittest.TestCase):
     """四份 manifest 的共有契约。"""
 
     def setUp(self) -> None:
-        self.manifests = {path.parent.name: load_manifest(path) for path in MANIFEST_PATHS}
+        self.manifests = {
+            path.parent.name: load_manifest(path) for path in MANIFEST_PATHS
+        }
         self.header_spec = yaml.safe_load(HEADER_SPEC_PATH.read_text(encoding="utf-8"))
 
     def test_four_manifests_exist(self) -> None:
@@ -49,7 +51,10 @@ class ManifestStructureTests(unittest.TestCase):
             self.assertEqual(manifest["schema"], "adapter-manifest/v1", tool)
             self.assertIn(manifest["format"], FORMAT_EXTENSIONS, tool)
             discovery = manifest["discovery"]
-            self.assertTrue(discovery["user"].startswith("~"), tool + " 的 user 发现目录需以用户主目录为锚")
+            self.assertTrue(
+                discovery["user"].startswith("~"),
+                tool + " 的 user 发现目录需以用户主目录为锚",
+            )
             self.assertTrue(discovery["project"], tool + " 必须登记 project 发现目录（本期不落地）")
             self.assertTrue(manifest["field_map"], tool + " 的 field_map 不能为空")
             self.assertIn("fixed", manifest, tool + " 必须声明 fixed（可为空）")
@@ -61,21 +66,29 @@ class ManifestStructureTests(unittest.TestCase):
     def test_format_and_extension_agree(self) -> None:
         for tool, manifest in self.manifests.items():
             expected = FORMAT_EXTENSIONS[manifest["format"]]
-            self.assertEqual(manifest["extension"], expected, tool + " 的 extension 与 format 不一致")
+            self.assertEqual(
+                manifest["extension"], expected, tool + " 的 extension 与 format 不一致"
+            )
 
     def test_toml_manifest_declares_body_field(self) -> None:
         for tool, manifest in self.manifests.items():
             if manifest["format"] == "toml":
                 self.assertEqual(
-                    manifest.get("body_field"), "developer_instructions", tool + " 的正文字段名"
+                    manifest.get("body_field"),
+                    "developer_instructions",
+                    tool + " 的正文字段名",
                 )
             else:
-                self.assertNotIn("body_field", manifest, tool + " 为 Markdown，不需要 body_field")
+                self.assertNotIn(
+                    "body_field", manifest, tool + " 为 Markdown，不需要 body_field"
+                )
 
     def test_field_map_keys_are_semantic_fields(self) -> None:
         for tool, manifest in self.manifests.items():
             unknown = set(manifest["field_map"]) - SEMANTIC_FIELDS
-            self.assertEqual(unknown, set(), tool + " 的 field_map 含未知语义键： " + str(unknown))
+            self.assertEqual(
+                unknown, set(), tool + " 的 field_map 含未知语义键： " + str(unknown)
+            )
 
     def test_every_semantic_field_is_mapped_or_downgraded(self) -> None:
         for tool, manifest in self.manifests.items():
@@ -91,12 +104,16 @@ class ManifestStructureTests(unittest.TestCase):
             for field, policy in manifest["downgrade"].items():
                 self.assertTrue(policy["strategy"], tool + "." + field + " 缺少 strategy")
                 if policy["strategy"] == "omit":
-                    self.assertTrue(policy.get("reason"), tool + "." + field + " 省略时必须给出原因")
+                    self.assertTrue(
+                        policy.get("reason"), tool + "." + field + " 省略时必须给出原因"
+                    )
 
     def test_capability_levels_are_declared(self) -> None:
         for tool, manifest in self.manifests.items():
             capability = manifest["capability"]
-            self.assertEqual(set(capability), {"mode", "temperature", "permission", "tools"}, tool)
+            self.assertEqual(
+                set(capability), {"mode", "temperature", "permission", "tools"}, tool
+            )
             for field, level in capability.items():
                 self.assertIn(level, CAPABILITIES, tool + "." + field + " 的支持等级非法")
 
@@ -114,7 +131,9 @@ class ManifestMappingTests(unittest.TestCase):
     """manifest 与 header-spec 的跨文件一致性。"""
 
     def setUp(self) -> None:
-        self.manifests = {path.parent.name: load_manifest(path) for path in MANIFEST_PATHS}
+        self.manifests = {
+            path.parent.name: load_manifest(path) for path in MANIFEST_PATHS
+        }
         self.header_spec = yaml.safe_load(HEADER_SPEC_PATH.read_text(encoding="utf-8"))
         self.vocabulary = set(self.header_spec["tools_vocabulary"])
         self.levels = set(self.header_spec["permission_levels"])
@@ -145,8 +164,12 @@ class ManifestMappingTests(unittest.TestCase):
                 bands = policy["bands"]
                 self.assertTrue(bands, tool + "." + field + " 的档位不能为空")
                 maxima = [band["max"] for band in bands]
-                self.assertEqual(maxima, sorted(maxima), tool + "." + field + " 的档位必须按升序")
-                self.assertGreaterEqual(maxima[-1], 1.0, tool + "." + field + " 的档位必须覆盖 1.0")
+                self.assertEqual(
+                    maxima, sorted(maxima), tool + "." + field + " 的档位必须按升序"
+                )
+                self.assertGreaterEqual(
+                    maxima[-1], 1.0, tool + "." + field + " 的档位必须覆盖 1.0"
+                )
 
     def test_only_opencode_uses_boolean_tool_style(self) -> None:
         for tool, manifest in self.manifests.items():

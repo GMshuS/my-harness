@@ -1,16 +1,21 @@
-# zmcpz-harness PowerShell entry: locate Python and forward to scripts\harness.py. No business logic.
-# Resolution order: python from runtime.local.json -> fixed candidates (py -3, python, requiring 3.11+).
+# zmcpz-harness PowerShell entry: prefer the .venv interpreter, forward to scripts\harness.py.
+# Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe -> py -3 / python + bootstrap.py.
 # ASCII only on purpose: PowerShell reads BOM-less scripts as ANSI, so Chinese text would be
 # garbled in a GBK console (Python side keeps Chinese messages via UTF-8 output).
 $ErrorActionPreference = 'Stop'
 
 $selfDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$harnessPy = Join-Path $selfDir 'scripts\harness.py'
-$runtimeFile = Join-Path $selfDir 'runtime.local.json'
+$scriptsDir = Join-Path $selfDir 'scripts'
+$harnessPy = Join-Path $scriptsDir 'harness.py'
+$bootstrapPy = Join-Path $scriptsDir 'bootstrap.py'
 $probe = 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 
 if (-not (Test-Path -LiteralPath $harnessPy -PathType Leaf)) {
     [Console]::Error.WriteLine("zmcpz-harness: missing internal script $harnessPy, re-fetch the release package.")
+    exit 1
+}
+if (-not (Test-Path -LiteralPath $bootstrapPy -PathType Leaf)) {
+    [Console]::Error.WriteLine("zmcpz-harness: missing bootstrap script $bootstrapPy, re-fetch the release package.")
     exit 1
 }
 
@@ -24,23 +29,21 @@ function Test-PythonCandidate {
     return ($LASTEXITCODE -eq 0)
 }
 
+$homeRoot = $env:ZMCPZ_HARNESS_HOME
+if (-not $homeRoot) { $homeRoot = $env:USERPROFILE }
+$baseDir = Join-Path $homeRoot '.zmcpz-harness'
+$venvPy = Join-Path $baseDir '.venv\Scripts\python.exe'
+
 $python = $null
 $prefix = @()
+$target = $harnessPy
 
-if (Test-Path -LiteralPath $runtimeFile -PathType Leaf) {
-    try {
-        $runtime = Get-Content -LiteralPath $runtimeFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        $recorded = [string]$runtime.python
-        if ($recorded -and (Test-Path -LiteralPath $recorded -PathType Leaf)) {
-            if (Test-PythonCandidate -Command $recorded -Prefix @()) { $python = $recorded }
-        }
-    }
-    catch [System.Management.Automation.ErrorRecord] {
-        $python = $null
-    }
+if ($venvPy -and (Test-Path -LiteralPath $venvPy -PathType Leaf)) {
+    if (Test-PythonCandidate -Command $venvPy -Prefix @()) { $python = $venvPy }
 }
 
 if (-not $python) {
+    $target = $bootstrapPy
     $candidates = @(
         @{ Command = 'py'; Prefix = @('-3') },
         @{ Command = 'python'; Prefix = @() }
@@ -55,9 +58,9 @@ if (-not $python) {
 }
 
 if (-not $python) {
-    [Console]::Error.WriteLine('zmcpz-harness: no Python 3.11+ found; install one or record its absolute path in runtime.local.json.')
+    [Console]::Error.WriteLine('zmcpz-harness: no Python 3.11+ found; install one and run install to bootstrap.')
     exit 1
 }
 
-& $python @prefix '-X' 'utf8' $harnessPy @args
+& $python @prefix '-X' 'utf8' $target @args
 exit $LASTEXITCODE

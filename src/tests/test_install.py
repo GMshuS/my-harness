@@ -1,8 +1,8 @@
 """install 用例：三层落盘、多工具组装、归属清单、dry-run 与冲突保护。
 
 发布包用「复制真实 agents/adapters/templates + 最小 scripts 占位」构造：
-真实数据目录保证组装链路被真数据驱动，最小 scripts 让用例不必复制 `_vendor`
-（`src/VERSION` 由任务J-1 交付，故用例自建 VERSION 保持与交付顺序解耦）。
+真实数据目录保证组装链路被真数据驱动，最小 scripts 不含旧版 `_vendor`
+（运行依赖已改由 `.venv` 承载，见任务 F-5）。版本文件由用例自建以保持解耦。
 基地与工具发现目录均通过 `ZMCPZ_HARNESS_HOME` 注入临时目录，绝不写真实主目录。
 """
 
@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import adapters
+import bootstrap
 import installation
+import render
 from common import Blocked, DecisionRequired, sha
 
 SRC_DIR = Path(__file__).resolve().parents[1]
@@ -41,11 +43,12 @@ AGENT_COUNT = 7
 VERSION_TEXT = "0.1.0"
 
 
-def build_package(root: Path) -> Path:
+def build_package(root: Path, *, with_vendor: bool = False) -> Path:
     """构造一个结构完整的发布包。
 
     Args:
         root: 临时目录（测试为每个用例独立创建）。
+        with_vendor: 是否额外放入旧版 ``scripts/_vendor``（用于验证其被忽略）。
 
     Returns:
         发布包根目录：真实 agents/adapters/templates + 最小 scripts + VERSION。
@@ -54,11 +57,13 @@ def build_package(root: Path) -> Path:
     for name in PACKAGE_COPY_DIRS:
         shutil.copytree(SRC_DIR / name, package / name)
     scripts = package / "scripts"
-    (scripts / "_vendor").mkdir(parents=True)
+    scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "harness.py").write_text("# 占位入口\n", encoding="utf-8")
-    (scripts / "_vendor" / "keep.txt").write_text("vendor\n", encoding="utf-8")
     (scripts / "__pycache__").mkdir()
     (scripts / "__pycache__" / "stale.pyc").write_bytes(b"legacy")
+    if with_vendor:
+        (scripts / "_vendor").mkdir(parents=True)
+        (scripts / "_vendor" / "keep.txt").write_text("vendor\n", encoding="utf-8")
     (package / "VERSION").write_text(VERSION_TEXT + "\n", encoding="utf-8")
     return package
 
@@ -143,7 +148,10 @@ class InstallLayoutTests(InstallTestBase):
         self.assertTrue(manifest_path.is_file())
         self.assertTrue((self.base / "scripts" / "harness.py").is_file())
         self.assertTrue((self.base / "templates").is_dir())
-        self.assertTrue((self.base / installation.RUNTIME_NAME).is_file())
+        self.assertFalse(
+            (self.base / "runtime.local.json").exists(),
+            "运行依赖已改由 .venv 承载，基地不再写 runtime.local.json",
+        )
 
         # 第三层：四工具发现目录，各 7 份成品。
         declared = adapters.declared_agents(adapters.load_header_spec())
@@ -172,17 +180,16 @@ class InstallLayoutTests(InstallTestBase):
         self.assertEqual(cached, [], "基地不得带入缓存文件")
         self.assertNotIn("scripts/__pycache__/stale.pyc", manifest["files"])
         self.assertFalse((self.base / "scripts" / "__pycache__").exists())
-        self.assertIn(
-            "scripts/_vendor/keep.txt", manifest["files"], "_vendor 内普通文件必须随包落盘"
+        self.assertNotIn(
+            "scripts/_vendor/keep.txt", manifest["files"], "旧版 _vendor 不得随包落盘"
         )
 
-    def test_install_writes_runtime_python_absolute_path(self) -> None:
-        install_with(self.package)
-        runtime = json.loads(
-            (self.base / installation.RUNTIME_NAME).read_text(encoding="utf-8")
-        )
-        self.assertEqual(runtime["version"], 1)
-        self.assertEqual(runtime["python"], str(Path(sys.executable).absolute()))
+    def test_install_ignores_vendor_directory_in_package(self) -> None:
+        package = build_package(self.root / "vendor-pkg", with_vendor=True)
+        install_with(package, tools=("opencode",))
+        manifest = self.manifest()
+        self.assertNotIn("scripts/_vendor/keep.txt", manifest["files"])
+        self.assertFalse((self.base / "scripts" / "_vendor").exists())
 
     def test_install_records_assembly_hashes(self) -> None:
         install_with(self.package)
@@ -313,7 +320,7 @@ class InstallCommandTests(InstallTestBase):
                 str(HARNESS_PY),
                 "install",
                 "--dry-run",
-                "--tool",
+                "--tools",
                 "opencode",
                 "--package",
                 str(self.package),
@@ -339,7 +346,7 @@ class InstallCommandTests(InstallTestBase):
                 str(HARNESS_PY),
                 "install",
                 "多余参数",
-                "--tool",
+                "--tools",
                 "opencode",
                 "--package",
                 str(self.package),
@@ -352,6 +359,281 @@ class InstallCommandTests(InstallTestBase):
         self.assertEqual(completed.returncode, 2, completed.stderr)
         payload = json.loads(completed.stdout)
         self.assertTrue(payload["reasonCodes"][0].startswith("invalid_arguments"))
+
+
+class InstallTests(unittest.TestCase):
+    """命令层参数统一、摘要瘦身、vendor/runtime 清理与 agent 筛选。"""
+
+    def test_package_has_no_vendor_or_runtime_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            home.mkdir()
+            package = build_package(root)
+            self.assertFalse((package / "scripts" / "_vendor").exists())
+            with mock.patch.dict(
+                os.environ, {installation.HOME_ENV: str(home)}, clear=False
+            ):
+                result = installation.install(
+                    installation.InstallRequest(
+                        package=package, tools=("opencode",)
+                    )
+                )
+            base = home / installation.BASE_DIR_NAME
+            self.assertFalse(
+                (base / "runtime.local.json").exists(),
+                "基地不得再生成 runtime.local.json",
+            )
+            self.assertFalse((base / "scripts" / "_vendor").exists())
+            self.assertNotIn("scripts/_vendor/keep.txt", result["files"]["write"])
+
+    def test_summary_hides_file_list_without_verbose(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            home.mkdir()
+            package = build_package(root)
+            with mock.patch.dict(
+                os.environ, {installation.HOME_ENV: str(home)}, clear=False
+            ):
+                result = installation.install(
+                    installation.InstallRequest(
+                        package=package, tools=("opencode",), dry_run=True
+                    )
+                )
+        counts = result["fileCounts"]
+        self.assertGreater(counts["write"], 0)
+        self.assertEqual(counts["write"], len(result["files"]["write"]))
+        self.assertEqual(counts["unchanged"], len(result["files"]["unchanged"]))
+        plain = render.human_summary("install", "passed", [], result)
+        self.assertIn("文件：", plain)
+        self.assertNotIn("写入 VERSION", plain, "非 verbose 摘要不得展开文件明细")
+        verbose = render.human_summary("install", "passed", [], result, verbose=True)
+        self.assertIn("写入 VERSION", verbose, "verbose 摘要必须展开文件明细")
+
+    def test_agent_prefix_and_default_all(self) -> None:
+        declared = adapters.declared_agents(adapters.load_header_spec())
+        expected_prefix = [name for name in declared if name.startswith("dev")]
+        self.assertGreater(len(expected_prefix), 1, "dev* 前缀应命中多个声明")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            home.mkdir()
+            package = build_package(root)
+            environment = dict(os.environ)
+            environment[installation.HOME_ENV] = str(home)
+            prefixed = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(HARNESS_PY),
+                    "install",
+                    "--dry-run",
+                    "--tools",
+                    "opencode",
+                    "--agent",
+                    "dev*",
+                    "--package",
+                    str(package),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                env=environment,
+            )
+            default = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(HARNESS_PY),
+                    "install",
+                    "--dry-run",
+                    "--tools",
+                    "opencode",
+                    "--package",
+                    str(package),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                env=environment,
+            )
+        self.assertEqual(prefixed.returncode, 0, prefixed.stderr)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        prefix_agents = sorted(
+            item["agent"] for item in json.loads(prefixed.stdout)["data"]["agents"]
+        )
+        default_agents = sorted(
+            item["agent"] for item in json.loads(default.stdout)["data"]["agents"]
+        )
+        self.assertEqual(prefix_agents, sorted(expected_prefix))
+        self.assertEqual(default_agents, sorted(declared))
+
+    def test_install_uses_tools_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = build_package(root)
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(HARNESS_PY),
+                    "install",
+                    "--dry-run",
+                    "--tools",
+                    "opencode,codex",
+                    "--package",
+                    str(package),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout)
+        self.assertEqual(payload["data"]["tools"], ["opencode", "codex"])
+        self.assertTrue(payload["data"]["dryRun"])
+
+    def test_install_rejects_legacy_tool_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            package = build_package(Path(temp))
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(HARNESS_PY),
+                    "install",
+                    "--dry-run",
+                    "--tool",
+                    "opencode",
+                    "--package",
+                    str(package),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 2)
+        self.assertTrue(
+            json.loads(completed.stdout)["reasonCodes"][0].startswith(
+                "invalid_arguments"
+            )
+        )
+
+
+class InstallVenvTests(unittest.TestCase):
+    """install / update 运行时准备：建 venv、对齐依赖与 re-exec。"""
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.gettempdir()) / "zmcpz-install-venv-test"
+        self.package = SRC_DIR
+
+    def make_hooks(
+        self, *, exists: bool
+    ) -> tuple[bootstrap.BootstrapHooks, dict[str, list[object]]]:
+        """构造记录调用的引导替身。
+
+        Args:
+            exists: venv 是否已就绪。
+
+        Returns:
+            ``(hooks, calls)``，calls 记录各执行点入参。
+        """
+        calls: dict[str, list[object]] = {
+            "create_venv": [],
+            "install": [],
+            "reexec": [],
+        }
+
+        def create_venv(path: Path) -> Path:
+            calls["create_venv"].append(path)
+            return bootstrap.venv_python(path.parent)
+
+        def install(python: Path, requirements: Path) -> None:
+            calls["install"].append((python, requirements))
+
+        def reexec(python: Path, argv: tuple[str, ...]) -> int:
+            calls["reexec"].append((python, tuple(argv)))
+            return 0
+
+        hooks = bootstrap.BootstrapHooks(
+            lambda _path: exists, create_venv, install, reexec
+        )
+        return hooks, calls
+
+    def test_install_creates_venv_then_reexec(self) -> None:
+        hooks, calls = self.make_hooks(exists=False)
+        request = installation.InstallRequest(
+            package=self.package, tools=("opencode",), base=self.base
+        )
+
+        outcome = installation.prepare_install_runtime(request, hooks)
+
+        self.assertEqual(outcome["result"], bootstrap.RESULT_BOOTSTRAPPED)
+        self.assertEqual(calls["create_venv"], [bootstrap.venv_dir(self.base)])
+        self.assertEqual(
+            calls["install"],
+            [(bootstrap.venv_python(self.base), bootstrap.REQUIREMENTS_FILE)],
+        )
+        self.assertEqual(
+            calls["reexec"],
+            [
+                (
+                    bootstrap.venv_python(self.base),
+                    (
+                        "install",
+                        "--tools",
+                        "opencode",
+                        "--package",
+                        str(self.package),
+                    ),
+                )
+            ],
+        )
+
+    def test_existing_venv_aligns_requirements_before_reexec(self) -> None:
+        hooks, calls = self.make_hooks(exists=True)
+        request = installation.InstallRequest(
+            package=self.package, tools=("codex",), base=self.base
+        )
+
+        outcome = installation.prepare_install_runtime(request, hooks)
+
+        self.assertEqual(outcome["result"], bootstrap.RESULT_READY)
+        self.assertEqual(calls["create_venv"], [])
+        self.assertEqual(
+            calls["install"],
+            [(bootstrap.venv_python(self.base), bootstrap.REQUIREMENTS_FILE)],
+        )
+        self.assertEqual(len(calls["reexec"]), 1)
+
+    def test_install_argv_includes_explicit_flags(self) -> None:
+        request = installation.InstallRequest(
+            package=self.package,
+            tools=("opencode", "codex"),
+            force=True,
+            dry_run=True,
+        )
+        self.assertEqual(
+            installation.install_argv(request),
+            (
+                "install",
+                "--tools",
+                "opencode,codex",
+                "--package",
+                str(self.package),
+                "--force",
+                "--dry-run",
+            ),
+        )
 
 
 if __name__ == "__main__":

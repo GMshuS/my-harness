@@ -16,7 +16,7 @@
     5. ``schema.yaml.params`` 覆盖 ``DEFAULT_PARAMS``，得到 4 个业务参数的最终值。
 
 副作用：只读，不写任何文件，不联网，不校验来源可达性（那是 doctor 的职责）。
-依赖：PyYAML 与 jsonschema 均由 ``scripts/_vendor`` 离线提供，导入路径由入口注入。
+依赖：PyYAML 与 jsonschema 均由基地 .venv 提供，仅在使用时延迟导入。
 """
 
 from __future__ import annotations
@@ -26,13 +26,17 @@ import json
 import re
 import tomllib
 from pathlib import Path
-from typing import Any
-
-import installation
-import jsonschema
-import yaml
+from typing import TYPE_CHECKING, Any
 
 from common import Blocked, sha
+
+if TYPE_CHECKING:
+    import yaml
+
+# PyYAML 与 jsonschema 顶层不导入：系统 Python 无第三方依赖时仍可加载本模块，
+# 真正解析配置或校验 schema 时才在函数内导入（见 _unique_loader / load_yaml /
+# validate / _agent_parsable）。installation 同样下沉到 doctor 相关函数，
+# 避免经它间接引入依赖 PyYAML 的 assemble。
 
 PROJECT_DIR_NAME = "zmcpz-harness"
 CONFIG_NAME = "config.yaml"
@@ -58,12 +62,8 @@ SOURCE_KEYS = ("productSources", "knowledgeSources")
 PATH_FIELDS = ("localPath",)
 
 
-class UniqueLoader(yaml.SafeLoader):
-    """拒绝重复键的 YAML 解析器，避免个人覆盖或手改造成静默丢字段。"""
-
-
 def _unique_mapping(
-    loader: UniqueLoader, node: yaml.MappingNode, deep: bool = False
+    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
 ) -> dict:
     """构造映射节点，同一层出现重复键即阻断。
 
@@ -87,9 +87,29 @@ def _unique_mapping(
     return result
 
 
-UniqueLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
-)
+_unique_loader_class: type | None = None
+
+
+def _unique_loader() -> type:
+    """惰性创建并缓存拒绝重复键的 YAML 加载器类。
+
+    ``yaml.SafeLoader`` 只能在第三方依赖可用时引用，因此不在模块顶层定义子类。
+
+    Returns:
+        已注册重复键构造器的 SafeLoader 子类。
+    """
+    global _unique_loader_class
+    if _unique_loader_class is None:
+        import yaml
+
+        class UniqueLoader(yaml.SafeLoader):
+            """拒绝重复键的 YAML 解析器，避免个人覆盖或手改造成静默丢字段。"""
+
+        UniqueLoader.add_constructor(
+            yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+        )
+        _unique_loader_class = UniqueLoader
+    return _unique_loader_class
 
 
 def project_dir(workspace: Path | str) -> Path:
@@ -105,7 +125,7 @@ def project_dir(workspace: Path | str) -> Path:
 
 
 def load_yaml(path: Path | str) -> dict[str, Any]:
-    """以 ``UniqueLoader`` 读取并解析 YAML 文件。
+    """以延迟创建的 ``UniqueLoader`` 读取并解析 YAML 文件。
 
     Args:
         path: YAML 文件路径。
@@ -117,9 +137,11 @@ def load_yaml(path: Path | str) -> dict[str, Any]:
         Blocked: YAML 语法错误或出现重复键。
         OSError: 文件不存在或不可读。
     """
+    import yaml  # 延迟导入：仅在真正解析配置时需要
+
     text = Path(path).read_text(encoding="utf-8-sig")
     try:
-        value = yaml.load(text, Loader=UniqueLoader)
+        value = yaml.load(text, Loader=_unique_loader())
     except Blocked:
         raise
     except yaml.YAMLError as error:
@@ -163,6 +185,8 @@ def validate(name: str, value: dict[str, Any], document: dict[str, Any]) -> None
     Raises:
         Blocked: 文件名未登记，或内容不符合对应片段。
     """
+    import jsonschema  # 延迟导入：仅在真正校验配置时需要
+
     definition = SCHEMA_DEFINITIONS.get(name)
     if definition is None:
         raise Blocked("unknown_config_file: " + name)
@@ -517,7 +541,7 @@ def doctor(
 
     检查项（见 plan §功能G）：
         1. 基地 ``VERSION`` 与 ``manifest.json.version`` 一致（``version_mismatch``）；
-        2. 基地 ``scripts/harness.py`` 与 ``scripts/_vendor/`` 存在（``missing_scripts_dir``）；
+        2. 基地 ``scripts/harness.py`` 与 ``.venv/`` 存在（``missing_scripts_dir``）；
         3. 归属清单文件哈希一致（``manifest_hash_mismatch``，口径复用 installation.hash_issues）；
         4. 发现目录成品文件可被反向解析（``unparsable_agent_file``）；
         5. 配置的来源路径可达（``missing_source_path``，复用 source_issues）；
@@ -539,6 +563,8 @@ def doctor(
         Blocked: 配置本身无法解析（如缺 config.yaml 或重复键），由调用方决定如何呈现。
         OSError: 配置或成品文件不可读（读取异常按不可解析记入 issues，不抛出）。
     """
+    import installation  # 延迟导入：基地探测依赖第三方包
+
     if base is not None:
         resolved_base = Path(base).resolve()
     else:
@@ -573,6 +599,8 @@ def _check_base_layout(
         manifest: 归属清单（可能为空）。
         issues: 问题清单，原地追加。
     """
+    import installation  # 延迟导入：基地布局常量来自 installation
+
     version_file = base / installation.VERSION_NAME
     base_version = (
         version_file.read_text(encoding="utf-8-sig").strip()
@@ -588,8 +616,11 @@ def _check_base_layout(
 
     scripts = base / installation.SCRIPTS_DIR_NAME
     harness = scripts / installation.HARNESS_MODULE
-    vendor = scripts / installation.VENDOR_DIR_NAME
-    if not harness.is_file() or not vendor.is_dir():
+    # 运行依赖由基地 .venv 提供（D13 / F-5）。
+    import bootstrap  # 延迟导入：纯标准库，口径与运行时定位一致
+
+    venv = bootstrap.venv_dir(base)
+    if not harness.is_file() or not venv.is_dir():
         issues.append(ISSUE_MISSING_SCRIPTS + ": " + str(scripts))
 
     for mismatch in installation.hash_issues(base, manifest):
@@ -626,6 +657,8 @@ def _agent_parsable(path: Path) -> bool:
         md 文件含可解析 frontmatter、或 toml 文件可被 tomllib 加载时为 True；
         文件缺失、编码错误或格式非法时为 False（不抛异常）。
     """
+    import yaml  # 延迟导入：仅 md frontmatter 分支需要，toml 分支保持零依赖
+
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):

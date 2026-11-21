@@ -12,17 +12,19 @@
 回报，供 install 报告与 doctor 解释；同值映射不算降级。
 
 副作用：只读，不写任何文件，不联网。
-依赖：PyYAML 由 ``scripts/_vendor`` 离线提供，导入路径由入口注入。
+依赖：PyYAML 由基地 .venv 提供，仅在读取数据时延迟导入。
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable
 
-import yaml
-
 from common import Blocked
+
+# PyYAML 仅在 _load_yaml 读取数据时用到，顶层保持零第三方依赖。
 
 SRC_DIR = Path(__file__).resolve().parent.parent
 ADAPTERS_DIR = SRC_DIR / "adapters"
@@ -63,6 +65,10 @@ REASON_NO_TOOL_NAME = "本工具无对应工具名（manifest tools.names 为 nu
 NO_TOOL_NAME_POLICY: dict[str, Any] = {"reason": REASON_NO_TOOL_NAME}
 _HOME_PREFIXES = ("~/", "~\\")
 _OMITTED = object()
+
+# --agent 匹配：仅允许「单段前缀 + 末尾通配星」，如 dev*；dev*code / *dev / dev** 均视为歧义。
+AGENT_WILDCARD = "*"
+AGENT_PREFIX_PATTERN = re.compile(r"^(?P<prefix>[^*]+)\*$")
 
 Conversion = tuple[Any, list[dict[str, Any]]]
 Converter = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], Conversion]
@@ -170,6 +176,64 @@ def declared_agents(header_spec: dict[str, Any]) -> list[str]:
         agent 名列表（保持文件内顺序，便于产物顺序稳定）。
     """
     return list(header_spec.get("agents", {}))
+
+
+def match_agents(
+    declared: Sequence[str], requested: str | Sequence[str] | None
+) -> tuple[str, ...]:
+    """把 ``--agent`` 的取值解析为 header-spec 声明内的 agent 名。
+
+    匹配规则（大小写不敏感）：精确名优先；``前缀*`` 命中全部同前缀声明；
+    未指定时返回全部声明。仅允许末尾单个通配星，多段通配按歧义阻断。
+
+    Args:
+        declared: header-spec 声明的 agent 名（按声明顺序）。
+        requested: 逗号分隔字符串、匹配词序列或 None（组装全部）。
+
+    Returns:
+        命中 agent 名元组，保持 ``declared`` 的声明顺序并去重。
+
+    Raises:
+        Blocked: 出现多段通配（``ambiguous_agent``）或没有任何声明命中
+            （``unknown_agent``）。
+    """
+    if requested is None or requested == "":
+        return tuple(declared)
+    tokens = _agent_tokens(requested)
+    if not tokens:
+        return tuple(declared)
+    lowered = [(name, name.lower()) for name in declared]
+    selected: list[str] = []
+    for token in tokens:
+        needle = token.lower()
+        if AGENT_WILDCARD in token:
+            match = AGENT_PREFIX_PATTERN.match(token)
+            if match is None:
+                raise Blocked("ambiguous_agent: " + token)
+            prefix = match.group("prefix").lower()
+            hits = [name for name, lower in lowered if lower.startswith(prefix)]
+        else:
+            # 精确名优先，命中即止；大小写不敏感。
+            hits = [name for name, lower in lowered if lower == needle]
+        if not hits:
+            raise Blocked("unknown_agent: " + token)
+        for name in hits:
+            if name not in selected:
+                selected.append(name)
+    return tuple(selected)
+
+
+def _agent_tokens(requested: str | Sequence[str]) -> list[str]:
+    """把 ``--agent`` 入参归一化为去空白的匹配词列表。
+
+    Args:
+        requested: 逗号分隔字符串或匹配词序列。
+
+    Returns:
+        去空白、丢弃空项后的匹配词列表。
+    """
+    raw = requested.split(",") if isinstance(requested, str) else list(requested)
+    return [item.strip() for item in raw if item.strip()]
 
 
 def role_of(header_spec: dict[str, Any], agent: str) -> dict[str, Any]:
@@ -310,6 +374,8 @@ def _load_yaml(path: Path) -> dict[str, Any]:
         Blocked: YAML 语法错误或根节点不是映射。
         OSError: 文件不可读。
     """
+    import yaml  # 延迟导入：仅读取 manifest / header-spec 时需要
+
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except yaml.YAMLError as error:

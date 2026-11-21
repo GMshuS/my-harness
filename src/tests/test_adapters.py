@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import adapters
 from common import Blocked

@@ -197,7 +197,9 @@ class WorkflowAgentBaselineTests(unittest.TestCase):
 class PrdFlowBodyTests(unittest.TestCase):
     """prd-flow：三段流程、7 字段 state、三产物、人拍板评审。"""
 
-    def test_prd_flow_declares_three_stages_seven_fields_and_three_outputs(self) -> None:
+    def test_prd_flow_declares_three_stages_seven_fields_and_three_outputs(
+        self,
+    ) -> None:
         body = read_body("prd-flow")
 
         for stage in PRD_STAGES:

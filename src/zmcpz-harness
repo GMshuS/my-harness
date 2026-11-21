@@ -1,38 +1,34 @@
 #!/usr/bin/env sh
-# zmcpz-harness Unix 入口：只负责定位 Python 并转发 scripts/harness.py，不含任何业务逻辑。
-# 定位顺序：runtime.local.json 记录的 python 绝对路径 → 固定候选（python3、python，需 3.11+）；
-# 全部不可用时直接报错退出，不回退到任意 PATH 解释器（避免版本与依赖不匹配）。
+# zmcpz-harness Unix 入口：定位解释器后转发 scripts/harness.py，不含业务逻辑。
+# 定位顺序：用户级基地 <home>/.zmcpz-harness/.venv/bin/python（需 3.11+）
+#   → 系统 python3 / python 启动 bootstrap.py 接管（建 venv、装依赖、re-exec）。
+# 运行解释器由 .venv 唯一确定，不再读取历史运行配置文件。
 set -u
 
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCRIPTS_DIR="$SELF_DIR/scripts"
 HARNESS_PY="$SCRIPTS_DIR/harness.py"
-RUNTIME_FILE="$SELF_DIR/runtime.local.json"
+BOOTSTRAP_PY="$SCRIPTS_DIR/bootstrap.py"
+HOME_ROOT=${ZMCPZ_HARNESS_HOME:-${HOME:-}}
+BASE_DIR="$HOME_ROOT/.zmcpz-harness"
+VENV_PY="$BASE_DIR/.venv/bin/python"
 VERSION_PROBE='import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 
-if [ ! -f "$HARNESS_PY" ]; then
-    printf 'zmcpz-harness: 缺少内部实现 %s，请重新获取发布包。\n' "$HARNESS_PY" >&2
+if [ ! -f "$HARNESS_PY" ] || [ ! -f "$BOOTSTRAP_PY" ]; then
+    printf 'zmcpz-harness: 缺少内部实现 %s，请重新获取发布包。\n' "$SCRIPTS_DIR" >&2
     exit 1
 fi
 
-PYTHON=''
-if [ -f "$RUNTIME_FILE" ]; then
-    PYTHON=$(sed -n 's/.*"python"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$RUNTIME_FILE" | head -n 1)
-fi
-
-if [ -n "$PYTHON" ]; then
-    if [ -x "$PYTHON" ] && "$PYTHON" -c "$VERSION_PROBE" >/dev/null 2>&1; then
-        exec "$PYTHON" -X utf8 "$HARNESS_PY" "$@"
-    fi
-    printf 'zmcpz-harness: runtime.local.json 记录的 Python 不可用（%s），改用候选解释器。\n' "$PYTHON" >&2
+if [ -x "$VENV_PY" ] && "$VENV_PY" -c "$VERSION_PROBE" >/dev/null 2>&1; then
+    exec "$VENV_PY" -X utf8 "$HARNESS_PY" "$@"
 fi
 
 for CANDIDATE in python3 python; do
     if command -v "$CANDIDATE" >/dev/null 2>&1 \
         && "$CANDIDATE" -c "$VERSION_PROBE" >/dev/null 2>&1; then
-        exec "$CANDIDATE" -X utf8 "$HARNESS_PY" "$@"
+        exec "$CANDIDATE" -X utf8 "$BOOTSTRAP_PY" "$@"
     fi
 done
 
-printf 'zmcpz-harness: 未找到 Python 3.11+，请安装后重试，或在 runtime.local.json 写入 python 绝对路径。\n' >&2
+printf 'zmcpz-harness: 未找到 Python 3.11+，请安装后重试。\n' >&2
 exit 1

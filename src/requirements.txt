@@ -1,0 +1,10 @@
+# 运行时依赖：方案 B（D16/D17），由 bootstrap 在用户级 .venv 内安装。
+# 版本与历史 vendored 包严格对齐，避免 rpds-py 的 ABI 开裂导致
+# jsonschema 的 Draft202012Validator 自检失败。
+PyYAML==6.0.2
+jsonschema==4.23.0
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==2026.9.1
+attrs==26.1.0
+typing-extensions==4.16.0

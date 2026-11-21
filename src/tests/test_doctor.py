@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import installation
 
@@ -51,9 +51,8 @@ def build_package(root: Path) -> Path:
     for name in PACKAGE_COPY_DIRS:
         shutil.copytree(SRC_DIR / name, package / name)
     scripts = package / "scripts"
-    (scripts / "_vendor").mkdir(parents=True)
+    scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "harness.py").write_text("# 占位入口\n", encoding="utf-8")
-    (scripts / "_vendor" / "keep.txt").write_text("vendor\n", encoding="utf-8")
     (package / "VERSION").write_text("0.1.0\n", encoding="utf-8")
     return package
 
@@ -79,6 +78,10 @@ class DoctorBase(unittest.TestCase):
         installation.install(
             installation.InstallRequest(package=self.package, tools=TOOLS)
         )
+        # 运行依赖已迁到基地 .venv（F-5）；doctor 的布局校验改为探测该目录。
+        import bootstrap  # 延迟导入：纯标准库
+
+        bootstrap.venv_dir(self.base).mkdir(parents=True, exist_ok=True)
         self.products_dir = self.root / "products"
         self.kb_dir = self.root / "kb"
         self.products_dir.mkdir()

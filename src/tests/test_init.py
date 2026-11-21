@@ -7,6 +7,8 @@ test_init_generates_four_configs_and_is_idempotent。
 
 from __future__ import annotations
 
+import argparse
+import io
 import json
 import os
 import shutil
@@ -18,10 +20,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
+import flow_state
 import init
 import installation
+import tty_guide
 from common import Blocked, DecisionRequired
 
 SRC_DIR = Path(__file__).resolve().parents[1]
@@ -29,6 +33,22 @@ HARNESS_PY = SRC_DIR / "scripts" / "harness.py"
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
 TEMPLATE_LIBRARY = FIXTURE_DIR / "template-library"
 FOUR_CONFIGS = ("schema.yaml", "config.yaml", "config.local.yaml", "schema.json")
+
+
+class TtyStream(io.StringIO):
+    """带 isatty 开关的内存文本流，用于隔离引导交互。"""
+
+    def __init__(self, initial_value: str = "") -> None:
+        """构造文本流。
+
+        Args:
+            initial_value: 初始文本。
+        """
+        super().__init__(initial_value)
+
+    def isatty(self) -> bool:
+        """返回 True，模拟交互终端。"""
+        return True
 
 
 def build_package(root: Path) -> Path:
@@ -134,11 +154,11 @@ class InitLayoutTests(InitBase):
         self.assertIn('test: null', declaration)
 
     def test_project_dir_name_matches_configuration(self) -> None:
-        # 延迟导入：configuration 依赖 jsonschema，仅 3.12 ABI 可导入。
+        # 延迟导入：configuration 依赖 jsonschema，由基地 .venv 提供。
         try:
             import configuration
         except ImportError:
-            self.skipTest("configuration 需 CPython 3.12 的 _vendor ABI")
+            self.skipTest("configuration 依赖 .venv 中的 jsonschema，当前解释器不可用")
         self.assertEqual(init.PROJECT_DIR_NAME, configuration.PROJECT_DIR_NAME)
 
 
@@ -346,6 +366,104 @@ class InitCliTests(InitBase):
             Path(payload["data"]["workspace"]), self.workspace.resolve()
         )
         self.assertTrue((self.project / "schema.yaml").is_file())
+
+
+class InitTests(InitBase):
+    """统一 --template 参数：跨类别模糊匹配与歧义保护。"""
+
+    def test_unified_template_fuzzy_match(self) -> None:
+        chosen = init.init(
+            self.make_request(
+                template_dev=None,
+                template_prd=None,
+                template="BACKEND,prd-standard",
+            )
+        )
+
+        self.assertEqual(chosen["selected"]["dev"], "backend@2.0")
+        self.assertEqual(chosen["selected"]["prd"], "prd-standard@1.0")
+        self.assertIn('dev: "backend@2.0"', (self.project / "schema.yaml").read_text())
+
+        prd_only = init.init(
+            self.make_request(
+                template_dev=None,
+                template_prd=None,
+                template="prd:prd-sta",
+                dry_run=True,
+            )
+        )
+        self.assertEqual(prd_only["selected"]["prd"], "prd-standard@1.0")
+
+        version_prefix = init.init(
+            self.make_request(
+                template_dev=None,
+                template_prd=None,
+                template="frontend@2",
+                dry_run=True,
+            )
+        )
+        self.assertEqual(version_prefix["selected"]["dev"], "frontend@2.0")
+
+    def test_unified_template_unknown_blocked(self) -> None:
+        with self.assertRaises(Blocked) as blocked:
+            init.init(
+                self.make_request(
+                    template_dev=None, template_prd=None, template="does-not-exist"
+                )
+            )
+        self.assertTrue(str(blocked.exception).startswith("unknown_template"))
+
+
+class InitTtyTests(InitBase):
+    """TTY 选模板：候选只列一次，并把选择写入 flow-state。"""
+
+    def test_template_prompt_lists_candidates_once(self) -> None:
+        with self.assertRaises(DecisionRequired) as required:
+            init.init(self.make_request(template_dev=None, template_prd=None))
+        error = required.exception
+        args = argparse.Namespace(
+            operation="init",
+            workspace=str(self.workspace),
+            package=str(self.package),
+            template=None,
+            template_dev=None,
+            template_prd=None,
+        )
+        output = TtyStream()
+
+        patched = tty_guide.guide(
+            error,
+            args,
+            stdin=TtyStream("prd-standard\nbackend\n"),
+            stdout=output,
+        )
+
+        self.assertIsNotNone(patched)
+        assert patched is not None
+        self.assertEqual(
+            patched.template, ["prd:prd-standard@1.0", "dev:backend@2.0"]
+        )
+        prompt = output.getvalue()
+        self.assertEqual(prompt.count("backend@2.0"), 1)
+        self.assertEqual(prompt.count("prd-standard@1.0"), 1)
+        self.assertEqual(prompt.count("请选择"), 2)
+        project = self.workspace / init.PROJECT_DIR_NAME
+        self.assertEqual(
+            flow_state.read(self.workspace, "prd", doc_path=project),
+            "prd-standard@1.0",
+        )
+        self.assertEqual(
+            flow_state.read(self.workspace, "dev", doc_path=project),
+            "backend@2.0",
+        )
+
+        completed = init.init(
+            self.make_request(
+                template_dev=None, template_prd=None, template=patched.template
+            )
+        )
+        self.assertEqual(completed["selected"]["dev"], "backend@2.0")
+        self.assertEqual(completed["selected"]["prd"], "prd-standard@1.0")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-import _bootstrap  # noqa: F401  路径注入（scripts + _vendor）
+import _bootstrap  # noqa: F401  路径注入（scripts）
 
 from common import Blocked
 
