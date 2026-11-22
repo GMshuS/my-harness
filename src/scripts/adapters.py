@@ -48,6 +48,7 @@ MANIFEST_KEYS = (
     "format",
     "extension",
     "discovery",
+    "skill_discovery",
     "field_map",
     "fixed",
     "tools",
@@ -283,6 +284,7 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
     for level in DISCOVERY_LEVELS:
         if not manifest["discovery"].get(level):
             raise Blocked("adapter_missing_field: discovery." + level)
+    _validate_skill_discovery(manifest)
     for key in REQUIRED_FIELD_MAP:
         if key not in manifest["field_map"]:
             raise Blocked("adapter_missing_field: field_map." + key)
@@ -367,6 +369,70 @@ def discovery_dir(
     if text.startswith("~/"):
         return base.joinpath(*[part for part in text[2:].split("/") if part])
     return Path(text)
+
+
+def skill_supported(manifest: dict[str, Any]) -> bool:
+    """判断工具是否有原生 skill 发现目录。
+
+    Args:
+        manifest: 已校验的 manifest。
+
+    Returns:
+        ``skill_discovery.supported`` 为真时返回 True。
+    """
+    return bool((manifest.get("skill_discovery") or {}).get("supported"))
+
+
+def skill_discovery_dir(
+    manifest: dict[str, Any], level: str = "user", home: Path | str | None = None
+) -> Path:
+    """把 manifest 声明的 skill 发现目录解析成路径。
+
+    Args:
+        manifest: 已校验的 manifest。
+        level: ``user`` 或 ``project``；本期只写 user 级，project 级仅登记。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+
+    Returns:
+        解析后的 skill 发现目录。
+
+    Raises:
+        Blocked: 工具不支持 skill，或该级别未声明。
+    """
+    declared = manifest.get("skill_discovery") or {}
+    if not declared.get("supported"):
+        raise Blocked("adapter_skill_unsupported: " + str(manifest.get("tool")))
+    location = declared.get(level)
+    if not location:
+        raise Blocked("adapter_missing_field: skill_discovery." + level)
+    base = Path(home) if home is not None else Path.home()
+    text = str(location).strip().replace("\\", "/")
+    if text in ("~", "~/"):
+        return base
+    if text.startswith("~/"):
+        return base.joinpath(*[part for part in text[2:].split("/") if part])
+    return Path(text)
+
+
+def _validate_skill_discovery(manifest: dict[str, Any]) -> None:
+    """校验 skill 发现目录声明：supported 必须为布尔值；为真时 user/project 必填。
+
+    Args:
+        manifest: 已解析的 manifest。
+
+    Raises:
+        Blocked: skill_discovery 结构非法、supported 非布尔或依赖字段缺失。
+    """
+    declared = manifest.get("skill_discovery")
+    if not isinstance(declared, dict):
+        raise Blocked("adapter_missing_field: skill_discovery")
+    supported = declared.get("supported")
+    if not isinstance(supported, bool):
+        raise Blocked("adapter_invalid_manifest: skill_discovery.supported")
+    if supported:
+        for level in DISCOVERY_LEVELS:
+            if not declared.get(level):
+                raise Blocked("adapter_missing_field: skill_discovery." + level)
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

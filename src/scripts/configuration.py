@@ -840,6 +840,7 @@ def _resolve_paths(
 ISSUE_MISSING_MANIFEST = "missing_installation_manifest"
 ISSUE_HASH_MISMATCH = "manifest_hash_mismatch"
 ISSUE_UNPARSABLE_AGENT = "unparsable_agent_file"
+ISSUE_UNPARSABLE_SKILL = "unparsable_skill_file"
 ISSUE_MISSING_SOURCE = "missing_source_path"
 ISSUE_MISSING_LOCAL_PATH = "missing_local_path"
 ISSUE_MISSING_ENTRY = "missing_entry"
@@ -931,7 +932,8 @@ def doctor(
            （``missing_entry``），未声明 ``localPath`` 记 ``missing_local_path``；
         5. 知识库版本与 config.local 覆盖后一致（``kb_version_mismatch``，复用
            knowledge_version_issues）；
-        6. 归属清单缺失（``missing_installation_manifest``）。
+        6. 归属清单缺失（``missing_installation_manifest``）；
+        7. skill 目录的 SKILL.md 可被反向解析（``unparsable_skill_file``）。
     ``hostRuntimeVerified`` 恒为 False：不实际驱动工具加载，仅列入报告不阻断。
     成品路径嵌套在发现目录子目录下时记入非阻断的 ``warnings[]``（``nested_agent_path``），
     因为 OpenCode V2 会把子目录路径当作嵌套 agent ID。
@@ -962,6 +964,7 @@ def doctor(
         issues.append(ISSUE_MISSING_MANIFEST + ": " + str(resolved_base))
         _check_base_layout(resolved_base, manifest, issues)
         _check_agents(resolved_base, manifest, issues)
+        _check_skills(resolved_base, manifest, issues)
         resolved = resolve(workspace, schema_document)
         return _doctor_report(
             workspace,
@@ -973,6 +976,7 @@ def doctor(
 
     _check_base_layout(resolved_base, manifest, issues)
     _check_agents(resolved_base, manifest, issues)
+    _check_skills(resolved_base, manifest, issues)
 
     resolved = resolve(workspace, schema_document)
     issues.extend(source_issues(resolved["config"]))
@@ -1058,6 +1062,43 @@ def _agent_parsable(path: Path) -> bool:
     except yaml.YAMLError:
         return False
     return isinstance(frontmatter, dict)
+
+
+def _check_skills(
+    base: Path, manifest: dict[str, Any], issues: list[str]
+) -> None:
+    """反向解析归属清单登记的每个 skill 的 SKILL.md，检出结构不自洽的目录。
+
+    Args:
+        base: 用户级基地目录（用于兜底解析相对路径）。
+        manifest: 归属清单。
+        issues: 问题清单，原地追加。
+    """
+    import yaml  # 延迟导入：仅 frontmatter 分支需要
+
+    for tool, skills in (manifest.get("skillsAssembly") or {}).items():
+        for skill, info in (skills or {}).items():
+            path = Path(str(info.get("path")))
+            if not path.is_absolute():
+                path = base / path
+            label = str(tool) + "/" + str(skill)
+            entry = path / "SKILL.md"
+            try:
+                text = entry.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                issues.append(ISSUE_UNPARSABLE_SKILL + ": " + label)
+                continue
+            match = MD_FRONTMATTER.match(text)
+            if match is None:
+                issues.append(ISSUE_UNPARSABLE_SKILL + ": " + label)
+                continue
+            try:
+                frontmatter = yaml.safe_load(match.group("body"))
+            except yaml.YAMLError:
+                issues.append(ISSUE_UNPARSABLE_SKILL + ": " + label)
+                continue
+            if not isinstance(frontmatter, dict):
+                issues.append(ISSUE_UNPARSABLE_SKILL + ": " + label)
 
 
 def _read_declared_config(

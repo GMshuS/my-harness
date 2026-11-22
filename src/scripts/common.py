@@ -3,6 +3,7 @@
 Blocked：已识别的阻断条件，由 harness.py 转为结构化结果，退出码 2。
 DecisionRequired：需要人工决定的条件，由 harness.py 转为结构化结果，退出码 3。
 sha(data)：对完整字节计算 SHA-256，不排除任何业务或流程字段。
+dir_hash(root)：对目录内全部文件按相对路径排序后聚合 SHA-256，用于 skill 目录型成品。
 save(path, data)：创建父目录并写入 bytes、UTF-8 文本或 JSON；会覆盖指定文件，
     不自行备份、不检测并发、不提供原子写入，调用者负责归属与冲突检查。
 safe(root, relative)：解析并校验路径位于指定根目录内，拒绝越界路径与符号链接。
@@ -93,6 +94,28 @@ def save(path: Path | str, data: bytes | str | dict[str, object]) -> None:
     else:
         text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     target.write_bytes(text.encode("utf-8"))
+
+
+def dir_hash(root: Path | str) -> str:
+    """计算目录摘要：目录内所有文件按相对路径排序后聚合 SHA-256。
+
+    用于 skill 目录型成品的归属登记与一致性校验；空目录与非目录返回空内容摘要，
+    调用方须先用 ``is_dir()`` 判定存在性。
+
+    Args:
+        root: 目录路径。
+
+    Returns:
+        64 位小写十六进制摘要字符串。
+    """
+    base = Path(root)
+    digest = hashlib.sha256()
+    if base.is_dir():
+        paths = [item for item in base.rglob("*") if item.is_file()]
+        for item in sorted(paths, key=lambda path: path.relative_to(base).as_posix()):
+            digest.update(item.relative_to(base).as_posix().encode("utf-8"))
+            digest.update(item.read_bytes())
+    return digest.hexdigest()
 
 
 def safe(root: Path | str, relative: Path | str) -> Path:

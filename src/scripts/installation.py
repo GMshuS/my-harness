@@ -8,8 +8,9 @@
 输出：``install()`` → 安装摘要（版本 / 工具 / 基地 / 成品清单 / 降级 / 冲突 /
       备份路径 / 是否 dry-run）；``update()`` → 同 install 并附 ``mode=update``；
       ``uninstall()`` → 删除与保留清单；``rollback()`` → 恢复与删除清单。
-归属清单：只存状态字段 ``{version, tools, assembly, installedAt}``；基地不再落盘发布包
-      代码副本，``assembly`` 记录工具发现目录成品的路径与哈希；旧清单里的 ``files`` 段
+归属清单：只存状态字段 ``{version, tools, assembly, skillsAssembly, installedAt}``；
+      基地不再落盘发布包代码副本，``assembly`` 记录工具发现目录 agent 成品的路径与哈希，
+      ``skillsAssembly`` 并列记录 skill 目录成品的路径与目录哈希；旧清单里的 ``files`` 段
       读取时忽略、写回时不再生成。
 副作用：组装成品到工具发现目录、写备份与归属清单；``dry_run=True`` 只回计划清单不落盘。
 安全：路径经 ``common.safe`` 校验，拒绝越界与符号链接；写前备份、写后按归属清单哈希自
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,7 +34,7 @@ from typing import Any, Sequence
 
 import adapters
 import assemble
-from common import Blocked, DecisionRequired, safe, save, sha
+from common import Blocked, DecisionRequired, dir_hash, safe, save, sha
 
 BASE_DIR_NAME = ".zmcpz-harness"
 VENV_DIR_NAME = ".venv"
@@ -42,6 +44,7 @@ BACKUPS_DIR_NAME = "backups"
 LOGS_DIR_NAME = "logs"
 VERSION_NAME = "VERSION"
 AGENTS_DIR_NAME = "agents"
+SKILLS_DIR_NAME = "skills"
 ADAPTERS_DIR_NAME = "adapters"
 TEMPLATES_DIR_NAME = "templates"
 SCRIPTS_DIR_NAME = "scripts"
@@ -281,12 +284,13 @@ def load_manifest(base: Path | str) -> dict[str, Any]:
 def hash_issues(base: Path | str, manifest: dict[str, Any]) -> list[dict[str, str]]:
     """列出归属清单里哈希不一致或已丢失的条目（不抛异常，供 doctor 汇总）。
 
-    归属清单只登记成品（``assembly``）；旧清单里的 ``files`` 段读取时忽略，
+    归属清单登记两类成品：``assembly``（agent 单文件）与 ``skillsAssembly``（skill 目录）。
+    前者按文件哈希比对，后者按目录摘要比对；旧清单里的 ``files`` 段读取时忽略，
     不再参与哈希比对（基地代码副本的清理属人工步骤）。
 
     Args:
         base: 基地目录（用于兜底解析旧清单里的相对路径成品）。
-        manifest: 归属清单（只读 ``assembly``）。
+        manifest: 归属清单（只读 ``assembly`` 与 ``skillsAssembly``）。
 
     Returns:
         ``[{scope, path, label, reason}]``：
@@ -308,6 +312,22 @@ def hash_issues(base: Path | str, manifest: dict[str, Any]) -> list[dict[str, st
                         "scope": ROOT_TOOL,
                         "path": str(path),
                         "label": tool + "/" + agent,
+                        "reason": CONFLICT_MANAGED,
+                    }
+                )
+    for tool, skills in (manifest.get("skillsAssembly") or {}).items():
+        for skill, info in (skills or {}).items():
+            path = Path(str(info.get("path")))
+            # 口径与 configuration._check_skills 一致：相对路径按基地目录兜底解析，
+            # 否则会按当前工作目录误报 managed_conflict。
+            if not path.is_absolute():
+                path = Path(base) / path
+            if not path.is_dir() or dir_hash(path) != info.get("hash"):
+                issues.append(
+                    {
+                        "scope": ROOT_TOOL,
+                        "path": str(path),
+                        "label": tool + "/" + skill,
                         "reason": CONFLICT_MANAGED,
                     }
                 )
@@ -354,8 +374,9 @@ def install(
 
     Returns:
         安装摘要字典，含 ``version`` / ``tools`` / ``base`` / ``files`` / ``fileCounts`` /
-        ``agents`` / ``downgrades`` / ``conflicts`` / ``backup`` / ``dryRun`` /
-        ``unchanged``。``files`` 恒为空分节（基地只存状态，不再写发布包代码）。
+        ``agents`` / ``skills`` / ``skillsSkipped`` / ``downgrades`` / ``conflicts`` /
+        ``backup`` / ``dryRun`` / ``unchanged``。``files`` 恒为空分节（基地只存状态）。
+        ``skills`` 为已部署的 skill 目录成品，``skillsSkipped`` 为不支持 skill 的工具。
 
     Raises:
         Blocked: 源包不完整、工具或 agent 未知或有歧义、清单损坏、维护标记残留、
@@ -373,14 +394,16 @@ def install(
     tools = _select_tools(request.tools, old, package / ADAPTERS_DIR_NAME)
     products = _assembly_products(package, tools, tool_root, agents=request.agents)
     emit_phase(log, "assemble", path=str(package / AGENTS_DIR_NAME))
-    plan = _build_plan(old, products)
+    skill_products, skills_skipped = _skill_products(package, tools, tool_root)
+    emit_phase(log, "assemble_skills", path=str(package / SKILLS_DIR_NAME))
+    plan = _build_plan(old, products, skill_products)
     if plan["conflicts"] and not request.force and not request.dry_run:
         raise Blocked(_conflict_message(plan["conflicts"]))
     # 归属清单是累计归属集合：子集安装（--agent / --tools）只改写选中成品，
     # 不放弃旧清单里其它受管成品，否则卸载会留下孤儿文件。
     owned_tools = _owned_tools(tools, old)
     unchanged = _is_unchanged(old, plan, owned_tools, version)
-    summary = _summary(version, tools, base, plan, products)
+    summary = _summary(version, tools, base, plan, products, skills_skipped)
     summary["dryRun"] = request.dry_run
     summary["unchanged"] = unchanged
     if request.dry_run or unchanged:
@@ -398,6 +421,7 @@ def install(
             owned_tools,
             plan,
             previous=old,
+            skill_products=skill_products,
         )
     )
     emit_phase(log, "write_manifest", path=str(base / MANIFEST_NAME))
@@ -441,11 +465,11 @@ def uninstall(request: UninstallRequest) -> dict[str, Any]:
         request: 卸载入参（见 ``UninstallRequest``）。
 
     Returns:
-        ``{base, scope, tools, full, agents[], files[], fileCounts, agentCounts,
-        removed, remaining, venv, logsKept, hint, dryRun}``；``agents`` / ``files``
-        的 ``status`` 为 ``remove`` / ``preserve`` / ``missing``。基地只存状态，
-        ``files`` 恒为空清单；全量卸载保留 ``.venv`` 与 ``logs/``，并在 ``hint``
-        中提示重装可直接复用。``dry_run=True`` 同样含 ``venv`` / ``logsKept`` /
+        ``{base, scope, tools, full, agents[], skills[], files[], fileCounts,
+        agentCounts, skillCounts, removed, remaining, venv, logsKept, hint, dryRun}``；
+        ``agents`` / ``skills`` 的 ``status`` 为 ``remove`` / ``preserve`` / ``missing``。
+        基地只存状态，``files`` 恒为空清单；全量卸载保留 ``.venv`` 与 ``logs/``，并在
+        ``hint`` 中提示重装可直接复用。``dry_run=True`` 同样含 ``venv`` / ``logsKept`` /
         ``hint``，只缺真实删除才产生的 ``removed`` / ``remaining``。
 
     Raises:
@@ -463,20 +487,26 @@ def uninstall(request: UninstallRequest) -> dict[str, Any]:
     # 兼容读取：新清单只登记 assembly，旧清单可能只有 files，任一存在即视为已安装。
     if not manifest.get("assembly") and not manifest.get("files"):
         raise Blocked("missing_installation_manifest: " + str(base))
-    installed = list(manifest.get("assembly") or {})
-    tools = _selected_tools_for_uninstall(request.tools, installed)
+    installed_tools: list[str] = list(manifest.get("assembly") or {})
+    for tool in (manifest.get("skillsAssembly") or {}):
+        if tool not in installed_tools:
+            installed_tools.append(tool)
+    tools = _selected_tools_for_uninstall(request.tools, installed_tools)
     full = request.scope == UNSCOPED_UNINSTALL and not request.tools
     agents = _agent_uninstall_plan(manifest, tools, tool_root)
+    skills = _skill_uninstall_plan(manifest, tools, tool_root)
     summary: dict[str, Any] = {
         "base": str(base),
         "scope": request.scope,
         "tools": tools,
         "full": full,
         "agents": agents,
+        "skills": skills,
         # 基地不再持有发布包代码副本，基地文件清单恒为空（旧副本由用户手工清理）。
         "files": [],
         "fileCounts": _status_counts([]),
         "agentCounts": _status_counts(agents),
+        "skillCounts": _status_counts(skills),
         "dryRun": request.dry_run,
     }
     # 保留项与提示先于 dry-run 早退赋值：调用方需在预览阶段就看到这些关键语义。
@@ -486,7 +516,7 @@ def uninstall(request: UninstallRequest) -> dict[str, Any]:
         summary["hint"] = FULL_UNINSTALL_HINT
     if request.dry_run:
         return summary
-    summary["removed"] = _apply_uninstall(base, agents)
+    summary["removed"] = _apply_uninstall(base, agents + skills)
     summary["remaining"] = _update_manifest_after_uninstall(base, manifest, tools)
     return summary
 
@@ -570,6 +600,15 @@ def _validate_package(package: Path) -> str:
     ):
         if not path.is_dir():
             raise Blocked("incomplete_package: " + name)
+    skills_root = package / SKILLS_DIR_NAME
+    if skills_root.is_dir():
+        for skill_dir in skills_root.iterdir():
+            if skill_dir.is_dir() and not (
+                skill_dir / assemble.SKILL_ENTRY_NAME
+            ).is_file():
+                raise Blocked(
+                    "incomplete_package: " + SKILLS_DIR_NAME + "/" + skill_dir.name
+                )
     header_spec = package / AGENTS_DIR_NAME / HEADER_SPEC_NAME
     if not header_spec.is_file():
         raise Blocked("incomplete_package: " + AGENTS_DIR_NAME + "/" + HEADER_SPEC_NAME)
@@ -657,8 +696,46 @@ def _assembly_products(
     return products
 
 
+def _skill_products(
+    package: Path, tools: Sequence[str], tool_root: Path
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """按工具组装全部 skill 的目录复制计划（不写盘）。
+
+    Args:
+        package: 发布包根目录。
+        tools: 目标工具名。
+        tool_root: 工具发现目录的用户根（测试注入临时目录）。
+
+    Returns:
+        ``(products, skipped)``；``products`` 为 skill 成品清单，``skipped`` 为
+        ``[{tool, reason, detail}]``，不支持 skill 的工具记 ``reason="unsupported"``。
+
+    Raises:
+        Blocked: manifest 非法或 skill 目录结构非法。
+    """
+    products: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    skills_root = package / SKILLS_DIR_NAME
+    for tool in tools:
+        manifest = adapters.load_manifest(tool, package / ADAPTERS_DIR_NAME)
+        if not adapters.skill_supported(manifest):
+            declared = manifest.get("skill_discovery") or {}
+            skipped.append(
+                {
+                    "tool": tool,
+                    "reason": "unsupported",
+                    "detail": str(declared.get("reason") or ""),
+                }
+            )
+            continue
+        products.extend(assemble.assemble_skills(manifest, skills_root, tool_root))
+    return products, skipped
+
+
 def _build_plan(
-    old: dict[str, Any], products: list[dict[str, Any]]
+    old: dict[str, Any],
+    products: list[dict[str, Any]],
+    skill_products: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """计算本次安装的成品写盘计划与冲突清单（只读，不落盘）。
 
@@ -666,15 +743,21 @@ def _build_plan(
 
     Args:
         old: 已有归属清单。
-        products: 待写成品清单。
+        products: 待写 agent 成品清单。
+        skill_products: 待写 skill 成品清单。
 
     Returns:
-        ``{"products", "conflicts"}``：``products`` 为 ``[{product, changed}]``，
+        ``{"products", "skillProducts", "conflicts"}``：前两项均为 ``[{product, changed}]``，
         ``conflicts`` 为 ``[{scope, path, reason}]``。
     """
     conflicts: list[dict[str, str]] = []
     planned = _plan_products(old, products, conflicts)
-    return {"products": planned, "conflicts": conflicts}
+    planned_skills = _plan_skill_products(old, skill_products or [], conflicts)
+    return {
+        "products": planned,
+        "skillProducts": planned_skills,
+        "conflicts": conflicts,
+    }
 
 
 def _plan_products(
@@ -702,6 +785,41 @@ def _plan_products(
             continue
         # 成品仍与旧归属清单哈希一致（未被人工改动）时，内容变化属于版本升级，
         # 正常覆盖；与旧清单不符才判为人工改动冲突需 --force。
+        if registered and current == registered.get("hash"):
+            planned.append({"product": product, "changed": True})
+            continue
+        if path.exists():
+            reason = CONFLICT_MANAGED if registered else CONFLICT_UNOWNED
+            conflicts.append({"scope": ROOT_TOOL, "path": str(path), "reason": reason})
+        planned.append({"product": product, "changed": True})
+    return planned
+
+
+def _plan_skill_products(
+    old: dict[str, Any], products: list[dict[str, Any]], conflicts: list[dict[str, str]]
+) -> list[dict[str, Any]]:
+    """标记每个 skill 目录成品是否需要重写，并把冲突登记进冲突清单。
+
+    目录成品按目录摘要比对，存在性判断用 ``is_dir`` / ``exists`` 而非单文件的 ``is_file``。
+
+    Args:
+        old: 已有归属清单（读 ``skillsAssembly``）。
+        products: 待写 skill 成品清单。
+        conflicts: 冲突清单（原地追加）。
+
+    Returns:
+        ``[{product, changed}]``。
+    """
+    previous = old.get("skillsAssembly") or {}
+    planned: list[dict[str, Any]] = []
+    for product in products:
+        path = Path(product["path"])
+        checksum = product["hash"]
+        registered = (previous.get(product["tool"]) or {}).get(product["skill"])
+        current = dir_hash(path) if path.is_dir() else None
+        if current == checksum:
+            planned.append({"product": product, "changed": False})
+            continue
         if registered and current == registered.get("hash"):
             planned.append({"product": product, "changed": True})
             continue
@@ -777,6 +895,8 @@ def _is_unchanged(
         return False
     if list(tools) != list(old.get("tools") or []):
         return False
+    if any(item["changed"] for item in (plan.get("skillProducts") or [])):
+        return False
     return not any(item["changed"] for item in plan["products"])
 
 
@@ -813,6 +933,7 @@ def _summary(
     base: Path,
     plan: dict[str, Any],
     products: list[dict[str, Any]],
+    skills_skipped: Sequence[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """构造安装摘要（dry-run 与真实执行的公共部分）。
 
@@ -821,7 +942,8 @@ def _summary(
         tools: 本次目标工具。
         base: 基地目录。
         plan: 写盘计划。
-        products: 成品清单（用于汇总降级报告）。
+        products: agent 成品清单（用于汇总降级报告）。
+        skills_skipped: 不支持 skill 而被跳过的工具报告。
 
     Returns:
         摘要字典。
@@ -860,6 +982,16 @@ def _summary(
             }
             for item in plan["products"]
         ],
+        "skills": [
+            {
+                "tool": item["product"]["tool"],
+                "skill": item["product"]["skill"],
+                "path": str(item["product"]["path"]),
+                "changed": item["changed"],
+            }
+            for item in (plan.get("skillProducts") or [])
+        ],
+        "skillsSkipped": [dict(item) for item in (skills_skipped or [])],
         "downgrades": downgrades,
         "conflicts": list(plan["conflicts"]),
     }
@@ -874,6 +1006,7 @@ def _commit(
     plan: dict[str, Any],
     *,
     previous: dict[str, Any] | None = None,
+    skill_products: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """执行写盘：备份 → 维护标记 → 写成品种/清单 → 自校验。
 
@@ -881,10 +1014,11 @@ def _commit(
         base: 基地目录。
         tool_root: 工具发现目录的用户根。
         version: 发布包版本。
-        products: 成品清单。
+        products: agent 成品清单。
         tools: 合并后的有效工具集（写进归属清单的 ``tools``）。
         plan: 写盘计划。
         previous: 已有归属清单；用于继承本次未参与组装的成品登记。
+        skill_products: skill 目录成品清单（本次组装的全部 skill）。
 
     Returns:
         ``{"backup": <备份路径>, "written": [], "removed": []}``；基地不再落盘
@@ -900,12 +1034,27 @@ def _commit(
     save(base / MAINTENANCE_NAME, {"backup": str(backup), "version": version})
     try:
         changed = [item["product"] for item in plan["products"] if item["changed"]]
+        changed_skills = [
+            item["product"]
+            for item in (plan.get("skillProducts") or [])
+            if item["changed"]
+        ]
         assemble.write_products(changed)
-        manifest = _manifest_document(version, tools, products, previous=previous)
+        assemble.write_skills(changed_skills)
+        manifest = _manifest_document(
+            version,
+            tools,
+            products,
+            previous=previous,
+            skill_products=skill_products or [],
+        )
         save(base / MANIFEST_NAME, manifest)
         # 只校验本次写盘的成品：继承项可能带人工改动（由 doctor 报 manifest_hash_mismatch），
         # 不应让子集安装因无关文件阻断，否则 --force 也无法解除。
-        _verify(base, _manifest_document(version, tools, changed))
+        _verify(
+            base,
+            _manifest_document(version, tools, changed, skill_products=changed_skills),
+        )
         save(backup / "post.json", _post_snapshot(roots, entries))
         (base / MAINTENANCE_NAME).unlink(missing_ok=True)
         return {"backup": str(backup), "written": [], "removed": []}
@@ -921,34 +1070,50 @@ def _manifest_document(
     products: list[dict[str, Any]],
     *,
     previous: dict[str, Any] | None = None,
+    skill_products: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """构造归属清单内容（只存状态字段）。
 
     Args:
         version: 发布包版本。
         tools: 合并后的有效工具集。
-        products: 本次组装的成品清单。
-        previous: 已有归属清单；其 ``assembly`` 里本次未参与组装的成品原样继承。
+        products: 本次组装的 agent 成品清单。
+        previous: 已有归属清单；其 ``assembly`` / ``skillsAssembly`` 里本次未参与组装的
+            成品原样继承。
+        skill_products: 本次组装的 skill 目录成品清单。
 
     Returns:
-        ``{version, tools, assembly, installedAt}``；不记录基地代码副本与源包路径。
+        ``{version, tools, assembly, skillsAssembly?, installedAt}``；不记录基地代码副本与
+        源包路径。``skillsAssembly`` 仅在本次有 skill 或旧清单已有该段时写入。
     """
     # 继承旧清单里本次未参与组装的成品：子集安装只改写选中项，不放弃其它受管文件。
     assembly: dict[str, dict[str, Any]] = {
         str(tool): dict(agents or {})
         for tool, agents in ((previous or {}).get("assembly") or {}).items()
     }
+    skills_assembly: dict[str, dict[str, Any]] = {
+        str(tool): dict(skills or {})
+        for tool, skills in ((previous or {}).get("skillsAssembly") or {}).items()
+    }
     for product in products:
         assembly.setdefault(str(product["tool"]), {})[str(product["agent"])] = {
             "path": str(product["path"]),
             "hash": sha(str(product["content"]).encode("utf-8")),
         }
-    return {
+    for product in skill_products:
+        skills_assembly.setdefault(str(product["tool"]), {})[str(product["skill"])] = {
+            "path": str(product["path"]),
+            "hash": str(product["hash"]),
+        }
+    document: dict[str, Any] = {
         "version": version,
         "tools": list(tools),
         "assembly": assembly,
         "installedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if skill_products or (previous or {}).get("skillsAssembly"):
+        document["skillsAssembly"] = skills_assembly
+    return document
 
 
 def _verify(base: Path, manifest: dict[str, Any]) -> None:
@@ -997,6 +1162,37 @@ def _snapshot_entries(
         except ValueError as error:
             raise Blocked("assembly_path_outside_tool_home: " + str(path)) from error
         entries.append({"root": ROOT_TOOL, "rel": rel, "sha": _file_sha(path)})
+    for item in plan.get("skillProducts") or []:
+        product = item["product"]
+        target_dir = Path(product["path"])
+        source_dir = Path(product["source"])
+        try:
+            rel_dir = target_dir.relative_to(tool_root)
+        except ValueError as error:
+            raise Blocked(
+                "assembly_path_outside_tool_home: " + str(target_dir)
+            ) from error
+        relatives: set[str] = set()
+        if source_dir.is_dir():
+            relatives.update(
+                path.relative_to(source_dir).as_posix()
+                for path in source_dir.rglob("*")
+                if path.is_file()
+            )
+        if target_dir.is_dir():
+            relatives.update(
+                path.relative_to(target_dir).as_posix()
+                for path in target_dir.rglob("*")
+                if path.is_file()
+            )
+        for relative in sorted(relatives):
+            entries.append(
+                {
+                    "root": ROOT_TOOL,
+                    "rel": (rel_dir / relative).as_posix(),
+                    "sha": _file_sha(target_dir / relative),
+                }
+            )
     return entries
 
 
@@ -1150,16 +1346,21 @@ def _selected_tools_for_uninstall(
     return list(dict.fromkeys(selected))
 
 
-def _disposal_status(path: Path, checksum: Any) -> str:
-    """判定单个受管文件的处置方式。
+def _disposal_status(path: Path, checksum: Any, *, is_dir: bool = False) -> str:
+    """判定单个受管成品的处置方式（文件按哈希，目录按目录摘要）。
 
     Args:
-        path: 文件路径。
-        checksum: 归属清单记录的哈希。
+        path: 成品路径。
+        checksum: 归属清单记录的哈希或目录摘要。
+        is_dir: 为真时按目录口径比对（skill 目录）。
 
     Returns:
         ``missing``（已不存在）、``remove``（哈希一致，可删）或 ``preserve``（人工改动，保留）。
     """
+    if is_dir:
+        if not path.is_dir():
+            return "missing"
+        return "remove" if dir_hash(path) == checksum else "preserve"
     if not path.is_file():
         return "missing"
     return "remove" if sha(path.read_bytes()) == checksum else "preserve"
@@ -1203,25 +1404,69 @@ def _agent_uninstall_plan(
     return plan
 
 
+def _skill_uninstall_plan(
+    manifest: dict[str, Any], tools: Sequence[str], tool_root: Path
+) -> list[dict[str, str]]:
+    """生成 skill 目录成品的卸载计划。
+
+    Args:
+        manifest: 归属清单。
+        tools: 本次卸载的工具名。
+        tool_root: 工具发现目录的用户根（全路径必须落在此根内）。
+
+    Returns:
+        ``[{tool, skill, path, status, kind}]``。
+
+    Raises:
+        Blocked: 成品路径不是绝对路径或不在工具发现根内。
+    """
+    plan: list[dict[str, str]] = []
+    skills_assembly = manifest.get("skillsAssembly") or {}
+    for tool in tools:
+        for skill, info in (skills_assembly.get(tool) or {}).items():
+            path = Path(str(info.get("path")))
+            # 与 hash_issues 的兜底口径区分：卸载会真删目录，相对路径无法确定落点，
+            # 因此单独报专用原因码，而不是含糊的「路径越界」。
+            if not path.is_absolute():
+                raise Blocked("assembly_path_not_absolute: " + str(path))
+            if not path.resolve().is_relative_to(tool_root):
+                raise Blocked("assembly_path_outside_tool_home: " + str(path))
+            plan.append(
+                {
+                    "tool": tool,
+                    "skill": skill,
+                    "path": str(path),
+                    "kind": "skill",
+                    "status": _disposal_status(path, info.get("hash"), is_dir=True),
+                }
+            )
+    return plan
+
+
 def _apply_uninstall(
-    base: Path, agents: list[dict[str, str]]
+    base: Path, items: list[dict[str, str]]
 ) -> dict[str, list[str]]:
-    """执行删除，只删哈希一致的成品。
+    """执行删除，只删哈希/摘要一致的成品。
 
     Args:
         base: 基地目录。
-        agents: 成品卸载计划。
+        items: agent 与 skill 成品卸载计划的拼接。
 
     Returns:
-        ``{"agents": [工具/agent], "files": []}``；基地不再持有代码副本，
-        ``files`` 恒为空清单。
+        ``{"agents": [工具/agent], "skills": [工具/skill], "files": []}``；基地不再持有
+        代码副本，``files`` 恒为空清单。
     """
-    removed: dict[str, list[str]] = {"agents": [], "files": []}
-    for item in agents:
+    removed: dict[str, list[str]] = {"agents": [], "skills": [], "files": []}
+    for item in items:
         if item["status"] != "remove":
             continue
-        Path(item["path"]).unlink(missing_ok=True)
-        removed["agents"].append(item["tool"] + "/" + item["agent"])
+        path = Path(item["path"])
+        if item.get("kind") == "skill":
+            shutil.rmtree(path, ignore_errors=True)
+            removed["skills"].append(item["tool"] + "/" + item["skill"])
+        else:
+            path.unlink(missing_ok=True)
+            removed["agents"].append(item["tool"] + "/" + item["agent"])
     _prune_empty_dirs(base)
     return removed
 
@@ -1259,12 +1504,14 @@ def _update_manifest_after_uninstall(
         ``files`` 恒为空清单（基地代码副本不在归属范围内）。
     """
     assembly = dict(manifest.get("assembly") or {})
+    skills_assembly = dict(manifest.get("skillsAssembly") or {})
     for tool in tools:
         assembly.pop(tool, None)
+        skills_assembly.pop(tool, None)
     remaining_tools = [
         tool for tool in (manifest.get("tools") or []) if tool not in tools
     ]
-    if not assembly:
+    if not assembly and not skills_assembly:
         (base / MANIFEST_NAME).unlink(missing_ok=True)
         if base.is_dir() and not any(base.iterdir()):
             base.rmdir()
@@ -1275,12 +1522,13 @@ def _update_manifest_after_uninstall(
         for key, value in manifest.items()
         if key in ("version", "installedAt")
     }
-    document.update(
-        {
-            "tools": remaining_tools,
-            "assembly": assembly,
-        }
-    )
+    remaining_document: dict[str, Any] = {
+        "tools": remaining_tools,
+        "assembly": assembly,
+    }
+    if skills_assembly:
+        remaining_document["skillsAssembly"] = skills_assembly
+    document.update(remaining_document)
     save(base / MANIFEST_NAME, document)
     return {
         "tools": remaining_tools,

@@ -12,12 +12,12 @@
 
 ## 1. 四工具事实（含待实测标记）
 
-| tool | 成品格式 | 发现目录（user 级） | 主/子声明 | 推理力度 | 权限 | 工具声明 |
-|---|---|---|---|---|---|---|
-| `opencode` | Markdown | `~/.config/opencode/agents` | `mode: primary\|subagent` | 无（用工具默认） | `permissions` 规则表 | 无（由 `permissions` 表达） |
-| `codebuddy` | Markdown | `~/.codebuddy/agents` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
-| `claude-code` | Markdown | `~/.claude/agents` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
-| `codex` | **TOML** | `~/.codex/agents` | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
+| tool | 成品格式 | 发现目录（user 级） | skill 目录（user 级） | 主/子声明 | 推理力度 | 权限 | 工具声明 |
+|---|---|---|---|---|---|---|---|
+| `opencode` | Markdown | `~/.config/opencode/agents` | `~/.config/opencode/skills` | `mode: primary\|subagent` | 无（用工具默认） | `permissions` 规则表 | 无（由 `permissions` 表达） |
+| `codebuddy` | Markdown | `~/.codebuddy/agents` | `~/.codebuddy/skills` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
+| `claude-code` | Markdown | `~/.claude/agents` | `~/.claude/skills` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
+| `codex` | **TOML** | `~/.codex/agents` | 无（标 unsupported 跳过） | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
 
 标记为「待实测」的条目（各 manifest 的 `notes.pending`）需在真实工具上验证；
 验证结论无论正反，都只更新对应 manifest 的字段与策略，不动脚本。
@@ -39,6 +39,7 @@
 | `extension` | 是 | 成品文件扩展名（`.md` / `.toml`） |
 | `body_field` | TOML 必填 | 正文写入的字段名，codex 为 `developer_instructions`；Markdown 不声明 |
 | `discovery` | 是 | `{user, project}`；`~` 需展开为用户主目录，本期只写 `user`，`project` 仅登记 |
+| `skill_discovery` | 是 | `{supported, user?, project?, reason?}`；工具无原生 skill 目录时 `supported: false` 并写明 `reason`（如 codex），安装时标 unsupported 跳过、不阻断；`supported: true` 时 `user` / `project` 必填 |
 | `field_map` | 是 | 语义键 → 本工具字段名；`description` 必填，`name` 可省略（省略时由 `downgrade.name` 声明 `omit`）；未列出的语义键必须由 `downgrade` 给出策略 |
 | `fixed` | 是 | 工具级固定字段，原样写入每个成品头部（可为空 `{}`） |
 | `tools` | 是 | `{style, names}`：`style` ∈ `booleans\|csv\|list\|omit`；`names` 映射语义工具键 → 工具名（字符串、列表或 `null`；`omit` 时可缺省） |

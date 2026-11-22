@@ -21,18 +21,21 @@
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 import adapters
-from common import Blocked, save
+from common import Blocked, dir_hash, save
 
 SRC_DIR = Path(__file__).resolve().parent.parent
 AGENTS_DIR = SRC_DIR / "agents"
+SKILLS_DIR = SRC_DIR / "skills"
 
 BODY_SUFFIX = ".md"
+SKILL_ENTRY_NAME = "SKILL.md"
 MARKDOWN_FORMAT = "md"
 TOML_FORMAT = "toml"
 FRONTMATTER_DELIMITER = "---"
@@ -218,6 +221,81 @@ def write_products(
         if dry_run:
             continue
         save(path, str(product["content"]))
+    return paths
+
+
+def assemble_skills(
+    manifest: dict[str, Any],
+    skills_root: Path | str,
+    home: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """组装某工具下全部 skill 的目录复制计划（不写盘）。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        skills_root: 发布包 ``skills/`` 目录。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+
+    Returns:
+        ``[{skill, tool, path, source, hash}]``；工具不支持 skill 时返回空列表。
+
+    Raises:
+        Blocked: skill 目录含路径分隔符，或缺少 SKILL.md。
+    """
+    if not adapters.skill_supported(manifest):
+        return []
+    base = Path(skills_root)
+    if not base.is_dir():
+        return []
+    directory = adapters.skill_discovery_dir(manifest, "user", home)
+    tool = str(manifest.get("tool"))
+    products: list[dict[str, Any]] = []
+    for source in sorted(base.iterdir()):
+        if not source.is_dir():
+            continue
+        name = source.name
+        if not name or any(sep in name for sep in PATH_SEPARATORS):
+            raise Blocked("invalid_skill_name: " + str(name))
+        if not (source / SKILL_ENTRY_NAME).is_file():
+            raise Blocked("skill_missing_entry: " + name + "/" + SKILL_ENTRY_NAME)
+        products.append(
+            {
+                "skill": name,
+                "tool": tool,
+                "path": directory / name,
+                "source": source,
+                "hash": dir_hash(source),
+            }
+        )
+    return products
+
+
+def write_skills(
+    products: list[dict[str, Any]], dry_run: bool = False
+) -> list[Path]:
+    """把 skill 目录整目录复制到目标发现目录（含 references/ 等资源）。
+
+    先删除目标目录再复制，保证目标与源字节一致（升级时不会残留已删除文件）。
+
+    Args:
+        products: ``assemble_skills`` 的返回值。
+        dry_run: 为真时只返回目标路径，不写任何文件。
+
+    Returns:
+        目标目录路径清单（顺序与入参一致）。
+
+    Raises:
+        OSError: 目录无法删除或复制失败。
+    """
+    paths: list[Path] = []
+    for product in products:
+        path = Path(product["path"])
+        paths.append(path)
+        if dry_run:
+            continue
+        if path.is_dir():
+            shutil.rmtree(path)
+        shutil.copytree(Path(product["source"]), path)
     return paths
 
 

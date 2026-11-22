@@ -10,6 +10,12 @@ discovery:
   user: ~/.claude/agents
   project: .claude/agents
 
+# skill 发现目录：Claude Code 有原生 skill 目录（SKILL.md + YAML frontmatter）。
+skill_discovery:
+  supported: true
+  user: ~/.claude/skills
+  project: .claude/skills
+
 # mode 与 permission 不在 field_map 中：本工具子代理无对应字段，由 downgrade 省略并回报。
 field_map:
   name: name

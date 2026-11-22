@@ -13,6 +13,11 @@ discovery:
   user: ~/.codex/agents
   project: .codex/agents
 
+# Codex 无原生 skill 目录：安装时标 unsupported 跳过，不阻断。
+skill_discovery:
+  supported: false
+  reason: Codex 无 native skill 发现目录，跳过 skill 部署
+
 # mode 与 tools 不在 field_map 中：Codex 靠 spawn 决定主/子，工具能力由全局开关控制。
 field_map:
   name: name

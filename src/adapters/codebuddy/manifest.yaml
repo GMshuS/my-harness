@@ -10,6 +10,12 @@ discovery:
   user: ~/.codebuddy/agents
   project: .codebuddy/agents
 
+# skill 发现目录：CodeBuddy 有原生 skill 目录（SKILL.md + YAML frontmatter）。
+skill_discovery:
+  supported: true
+  user: ~/.codebuddy/skills
+  project: .codebuddy/skills
+
 # temperature 不在 field_map 中：本工具 frontmatter 无该字段，由 downgrade 显式省略并回报。
 field_map:
   name: name
