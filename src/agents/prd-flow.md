@@ -46,12 +46,14 @@
 
 ```text
 zmcpz-harness templates --kind prd --workspace <项目根> --json
-  → effective 非空：按 effectivePath 指向的文件【全文】加载，章节以其为准
+  → effective 非空：记下 effectivePath，暂不加载全文
   → effective 为 null：列 candidates 让用户选一次（agent 不代选），
-     选中后以该候选 path 全文加载
+     记下选中候选的 path，暂不加载全文
   → effectivePath 缺失：提示「模板缺失」，回退 §3.2 的 9 章最小骨架并登记待确认
 ```
 
+- **只解析，不套用**：澄清阶段不读模板正文，避免从第一句话开始填表；
+- **草稿前加载**：进入 `draft` 时按 `effectivePath` 全文加载模板，章节以其为准（§2.2 draft）；
 - **一次为准**：同一流程内不重复解析、不重复询问模板（工具层已不写 `*-flow-state.json` 锁定）；
 - **不手改模板**：模板属用户级模板库，本 agent 只读；
 - **路径由工具给**：`source` 取 `project` / `global` / `none`，`effectivePath` 为命中模板的
@@ -108,7 +110,7 @@ clarify ──七要素逐条确认──▶ draft ──9 章成稿──▶ re
 
 #### draft（草稿）：基于已确认内容写 9 章
 
-1. 模板已在第 0 步解析并按 `effectivePath` 全文加载 → 直接按该模板章节成稿，**不再询问**；
+1. 进入 draft 时按第 0 步记录的 `effectivePath` 全文加载模板 → 按该模板章节成稿，**不再询问**；
    第 0 步未命中模板（`effectivePath` 缺失）→ 按 §3.2 的 9 章最小骨架成稿，并登记「模板缺失」
 2. 依据 = 已确认的 `clarify.md` + 用户补充材料；**要素已在 clarify 确认，draft 不重复逐条确认**
 3. 逐章成稿，不清楚的段落标「待确认」并同步登记到「待确认项」章，**不虚构**
@@ -267,8 +269,9 @@ knowledge:                   # 可选：本次引用的知识库出处（见 §2
 2. `prd.md` 整份写（draft 成稿时一次写全；review 修订后整份覆盖）
 3. `prd-review.md` 整份覆盖（每次 review 重出）
 4. `prd-flow-state.json` 每次阶段/状态变化原子更新
-5. **SSOT 收尾**：`prd.md` 经人确认定稿后，**只执行 `git add prd.md`**（不 commit、不生成
-   提交信息、不动其它文件）；非 Git 仓库警告一句并跳过（产物保留在磁盘上）
+5. **SSOT 收尾**：`prd.md` 经人确认定稿后，**由人执行 `git add prd.md`**；agent 只在交付
+   提示中给出命令，不代替人执行（不 commit、不生成提交信息、不动其它文件）；非 Git 仓库
+   警告一句并跳过（产物保留在磁盘上）
 
 ### 4.2 内容保真
 
@@ -279,7 +282,7 @@ knowledge:                   # 可选：本次引用的知识库出处（见 §2
 ## 5. 交接与退出
 
 - **定稿交接**：`prd.md.status=已确认` 且 `prd-flow-state.json` 的 `status=done` 后，
-  先做 SSOT 收尾（`git add prd.md`，见 §4.1），再提示用户「产品侧已定稿，是否交付开发？
+  先提示 SSOT 收尾命令（`git add prd.md`，见 §4.1，由人执行），再提示用户「产品侧已定稿，是否交付开发？
   交付后由 `dev-design` 承接，读取用户显式给出的 `prd.md` 路径（类型A，不核验 Git 基线）」
 - **未定稿挂起**：存在阻塞级问题或关键要素「待确认」时，如实提示缺口，不催交付
 - **人工终止**：用户明确停止 → `status=cancelled`，已写产物保留，不做删除

@@ -171,8 +171,9 @@ def _guide_templates(
 ) -> argparse.Namespace | None:
     """引导缺失类别的模板，把用户选择拼进 ``args.template``。
 
-    本层不落盘：单次流程的模板选择由 agent 正文「第 0 步解析一次并全文加载」
-    约束，同名流程状态文件（``*-flow-state.json``）已随 flow_state 模块删除。
+    本层不落盘：单次流程的模板选择由 agent 正文「第 0 步解析一次并记下
+    effectivePath，落笔前再加载全文」约束，同名流程状态文件
+    （``*-flow-state.json``）已随 flow_state 模块删除。
 
     Args:
         error: 决策异常，携带候选清单与缺失类别。

@@ -362,6 +362,8 @@ class PrdFlowContractTests(unittest.TestCase):
         self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
         self.assertIn("candidates", body, "未命中时列候选让用户选一次")
         self.assertIn("模板缺失", body, "effectivePath 缺失时必须回退最小骨架并提示")
+        self.assertIn("暂不加载全文", body, "第 0 步只解析，不提前套模板")
+        self.assertIn("草稿前加载", body, "进入 draft 时才加载模板全文")
 
         self.assertIn("config resolve", body, "知识库协议必须经 config resolve 取来源")
         self.assertIn("先查后问", body, "知识库检索必须先查后问")
@@ -411,6 +413,32 @@ class DevDesignContractTests(unittest.TestCase):
         )
         self.assertIn("不 commit", body, "不自动提交")
         self.assertIn("非 Git 仓库", body, "非 Git 仓库警告并跳过")
+
+    def test_dev_design_explore_layer_and_staged_write(self) -> None:
+        body = read_body("dev-design")
+
+        self.assertIn("对话自由，产物不自由", body, "讨论阶段不得被模板约束")
+        self.assertIn("阶段式落笔", body, "写入节奏必须改为阶段式")
+        self.assertIn("W1", body, "必须有 W1 调查落笔")
+        self.assertIn("W2", body, "必须有 W2 决策落笔")
+        self.assertIn("未决问题", body, "未决问题必须显式落点")
+        self.assertIn("待确认项", body, "未决问题写入第 9 章")
+        self.assertIn("只读", body, "调查必须保持只读")
+        self.assertIn("并行", body, "多模块调查必须允许并行只读")
+        self.assertIn("`name`", body, "frontmatter 必须声明 name 字段")
+        self.assertIn("`iteration`", body, "state 表必须列出 iteration")
+        self.assertIn("用户确认 / init 指定 / 最小骨架", body, "模板来源必须可追溯")
+
+    def test_dev_design_does_not_name_downstream_agents(self) -> None:
+        body = read_body("dev-design")
+
+        for name in ("dev-plan", "dev-code", "dev-code-review", "dev-bugfix"):
+            with self.subTest(agent=name):
+                self.assertNotIn(
+                    name,
+                    body,
+                    "设计角色只需知道自己产出的契约，不应知道下游 agent 名称",
+                )
 
 
 class DevTemplateContractTests(unittest.TestCase):

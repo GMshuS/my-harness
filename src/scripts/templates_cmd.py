@@ -3,13 +3,13 @@
 数据口径（plan 功能 E）：
 - ``schema.yaml.templates`` 为项目级默认，由 init 写入；本模块只读，不写项目配置；
 - 发布包 ``templates/<类别>/`` 为全局模板库；仅当候选唯一且项目未声明时生效；
-- 不再读取 flow-state：单次流程的模板选择由 agent 正文「第 0 步解析一次并全文
-  加载」约束，工具层只做无状态解析；
+- 不再读取 flow-state：单次流程的模板选择由 agent 正文「第 0 步解析一次并记下
+  effectivePath，落笔前再加载全文」约束，工具层只做无状态解析；
 - ``test`` 类别恒为「已预留、当前无模板」：不列候选、不读项目声明、绝不写
   ``schema.yaml.templates.test``。
 
 ``effectivePath`` 为命中模板的绝对路径（找不到对应候选时为 null，并在
-``warnings`` 说明），供 agent 正文直接全文加载；候选元信息复用 init 的模板
+``warnings`` 说明），供 agent 正文在落笔前加载全文；候选元信息复用 init 的模板
 扫描，保证 init 与 templates 看到同一份模板库。
 """
 
