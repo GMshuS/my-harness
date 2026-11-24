@@ -16,6 +16,7 @@ discovery:
 # skill 发现目录：OpenCode 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:
   supported: true
+  mode: link
   user: ~/.config/opencode/skills
   project: .opencode/skills
 

@@ -40,6 +40,8 @@ SEMANTIC_FIELDS = ("name", "description", "mode", "temperature", "tools", "permi
 # （OpenCode V2 由文件路径推导 agent ID，不再写 name）。
 REQUIRED_FIELD_MAP = ("description",)
 DISCOVERY_LEVELS = ("user", "project")
+# skill 部署模式：canonical（读 canonical，零 link）/ link（建链接指向 canonical）。
+SKILL_DISCOVERY_MODES = frozenset({"link", "canonical"})
 PATH_SEPARATORS = ("/", "\\", "..")
 
 MANIFEST_KEYS = (
@@ -383,6 +385,20 @@ def skill_supported(manifest: dict[str, Any]) -> bool:
     return bool((manifest.get("skill_discovery") or {}).get("supported"))
 
 
+def skill_discovery_mode(manifest: dict[str, Any]) -> str:
+    """返回 skill 部署模式：canonical（读 canonical，零 link）或 link（建链接）。
+
+    缺省 ``link`` 以兼容未声明 mode 的旧 manifest / 合成测试清单。
+
+    Args:
+        manifest: 已校验的 manifest。
+
+    Returns:
+        ``link`` 或 ``canonical``。
+    """
+    return str((manifest.get("skill_discovery") or {}).get("mode") or "link")
+
+
 def skill_discovery_dir(
     manifest: dict[str, Any], level: str = "user", home: Path | str | None = None
 ) -> Path:
@@ -429,6 +445,9 @@ def _validate_skill_discovery(manifest: dict[str, Any]) -> None:
     supported = declared.get("supported")
     if not isinstance(supported, bool):
         raise Blocked("adapter_invalid_manifest: skill_discovery.supported")
+    mode = declared.get("mode", "link")
+    if mode not in SKILL_DISCOVERY_MODES:
+        raise Blocked("adapter_invalid_manifest: skill_discovery.mode")
     if supported:
         for level in DISCOVERY_LEVELS:
             if not declared.get(level):

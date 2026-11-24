@@ -13,6 +13,7 @@ discovery:
 # skill 发现目录：CodeBuddy 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:
   supported: true
+  mode: link
   user: ~/.codebuddy/skills
   project: .codebuddy/skills
 

@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _bootstrap  # noqa: F401  路径注入（scripts）
 
-from common import Blocked, DecisionRequired, safe, save, sha
+from common import (
+    Blocked,
+    DecisionRequired,
+    REPARSE_POINT,
+    is_link,
+    remove_link,
+    safe,
+    save,
+    sha,
+)
 
 
 class ShaTests(unittest.TestCase):
@@ -75,6 +86,58 @@ class SafeTests(unittest.TestCase):
         with self.assertRaises(Blocked) as raised:
             safe(self.root, "../escape.txt")
         self.assertIn("unsafe_path", str(raised.exception))
+
+
+class LinkHelperTests(unittest.TestCase):
+    """is_link / remove_link 助手行为。"""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.addCleanup(self.temp.cleanup)
+
+    def test_is_link_false_for_plain_directory(self) -> None:
+        folder = self.root / "plain"
+        folder.mkdir()
+        self.assertFalse(is_link(folder))
+
+    def test_remove_link_is_noop_for_plain_path(self) -> None:
+        folder = self.root / "plain"
+        folder.mkdir()
+        remove_link(folder)
+        self.assertTrue(folder.is_dir(), "remove_link 对非链接必须是空操作")
+
+    def test_is_link_true_for_posix_symlink(self) -> None:
+        if os.name == "nt":
+            self.skipTest("POSIX symlink 分支仅在非 Windows 执行")
+        import os as _os
+
+        target = self.root / "target"
+        target.mkdir()
+        link = self.root / "link"
+        link.symlink_to(target, target_is_directory=True)
+        self.assertTrue(is_link(link))
+        _os.utime(target, None)  # 确保目标存在，避免被平台清理
+
+    def test_reparse_point_constant(self) -> None:
+        self.assertEqual(REPARSE_POINT, 0x400)
+
+    def test_create_link_windows_does_not_decode_mklink_output(self) -> None:
+        """Windows mklink 输出为本地编码，subprocess 不得设 text=True（否则读取线程 UTF-8 解码崩溃）。"""
+        import common
+
+        link = self.root / "link"
+        target = self.root / "target"
+        target.mkdir()
+        with mock.patch.object(common.os, "name", "nt"), mock.patch.object(
+            common.subprocess, "run"
+        ) as run:
+            common.create_link(link, target)
+        run.assert_called_once()
+        kwargs = run.call_args.kwargs
+        self.assertNotIn("text", kwargs, "text=True 会触发本地编码输出的 UTF-8 解码异常")
+        self.assertNotIn("encoding", kwargs, "不应指定强制编码解码 mklink 输出")
+        self.assertTrue(kwargs.get("capture_output"), "仍应捕获输出以避免污染控制台")
 
 
 class ExceptionContractTests(unittest.TestCase):

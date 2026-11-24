@@ -34,7 +34,17 @@ from typing import Any, Sequence
 
 import adapters
 import assemble
-from common import Blocked, DecisionRequired, dir_hash, safe, save, sha
+from common import (
+    Blocked,
+    DecisionRequired,
+    create_link,
+    dir_hash,
+    is_link,
+    remove_link,
+    safe,
+    save,
+    sha,
+)
 
 BASE_DIR_NAME = ".zmcpz-harness"
 VENV_DIR_NAME = ".venv"
@@ -68,6 +78,8 @@ SNAPSHOT_BASE_FILES = (MANIFEST_NAME,)
 
 CONFLICT_MANAGED = "managed_conflict"
 CONFLICT_UNOWNED = "unowned_conflict"
+# 归属清单 skillsAssembly 的保留键：记录 canonical 根目录（不作为工具遍历）。
+CANONICAL_SKILLS_KEY = "_canonical"
 
 
 @dataclass(frozen=True)
@@ -316,13 +328,22 @@ def hash_issues(base: Path | str, manifest: dict[str, Any]) -> list[dict[str, st
                     }
                 )
     for tool, skills in (manifest.get("skillsAssembly") or {}).items():
+        if tool == CANONICAL_SKILLS_KEY:
+            continue
         for skill, info in (skills or {}).items():
             path = Path(str(info.get("path")))
             # 口径与 configuration._check_skills 一致：相对路径按基地目录兜底解析，
             # 否则会按当前工作目录误报 managed_conflict。
             if not path.is_absolute():
                 path = Path(base) / path
-            if not path.is_dir() or dir_hash(path) != info.get("hash"):
+            if info.get("kind") == assemble.LINK_KIND:
+                target = info.get("linkTo")
+                ok = is_link(path) and (
+                    not target or str(path.resolve()) == str(Path(target).resolve())
+                )
+            else:
+                ok = path.is_dir() and not is_link(path) and dir_hash(path) == info.get("hash")
+            if not ok:
                 issues.append(
                     {
                         "scope": ROOT_TOOL,
@@ -489,6 +510,8 @@ def uninstall(request: UninstallRequest) -> dict[str, Any]:
         raise Blocked("missing_installation_manifest: " + str(base))
     installed_tools: list[str] = list(manifest.get("assembly") or {})
     for tool in (manifest.get("skillsAssembly") or {}):
+        if tool == CANONICAL_SKILLS_KEY:
+            continue  # 保留键不是工具
         if tool not in installed_tools:
             installed_tools.append(tool)
     tools = _selected_tools_for_uninstall(request.tools, installed_tools)
@@ -517,6 +540,8 @@ def uninstall(request: UninstallRequest) -> dict[str, Any]:
     if request.dry_run:
         return summary
     summary["removed"] = _apply_uninstall(base, agents + skills)
+    canonical_removed = _cleanup_unreferenced_canonical(manifest, tools, tool_root)
+    summary["removed"]["canonical"] = canonical_removed
     summary["remaining"] = _update_manifest_after_uninstall(base, manifest, tools)
     return summary
 
@@ -696,10 +721,33 @@ def _assembly_products(
     return products
 
 
+def _canonical_skills_root(package: Path, tool_root: Path) -> Path:
+    """解析 canonical skill 根目录（数据驱动：取 mode:canonical 的 manifest 声明）。
+
+    Args:
+        package: 发布包根目录。
+        tool_root: 工具发现目录的用户根。
+
+    Returns:
+        canonical skill 根目录；无 canonical 工具时回退到标准 ``~/.agents/skills``。
+    """
+    for name in adapters.available_tools(package / ADAPTERS_DIR_NAME):
+        manifest = adapters.load_manifest(name, package / ADAPTERS_DIR_NAME)
+        if (
+            adapters.skill_supported(manifest)
+            and adapters.skill_discovery_mode(manifest) == assemble.CANONICAL_KIND
+        ):
+            return adapters.skill_discovery_dir(manifest, "user", tool_root)
+    return tool_root / ".agents" / "skills"
+
+
 def _skill_products(
     package: Path, tools: Sequence[str], tool_root: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """按工具组装全部 skill 的目录复制计划（不写盘）。
+    """按工具组装全部 skill 的 canonical/link 落地计划（不写盘）。
+
+    canonical 目录由 harness 落地一次（登记在 canonical 模式工具名下），link 模式
+    工具在其发现目录建链接指向 canonical。canonical 始终先于 link 出现在产品列表。
 
     Args:
         package: 发布包根目录。
@@ -716,6 +764,18 @@ def _skill_products(
     products: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     skills_root = package / SKILLS_DIR_NAME
+    canonical_root = _canonical_skills_root(package, tool_root)
+    # canonical 始终由 harness 落地一次（即使本轮未选中 canonical 工具），否则 link 悬空。
+    for name in adapters.available_tools(package / ADAPTERS_DIR_NAME):
+        manifest = adapters.load_manifest(name, package / ADAPTERS_DIR_NAME)
+        if (
+            adapters.skill_supported(manifest)
+            and adapters.skill_discovery_mode(manifest) == assemble.CANONICAL_KIND
+        ):
+            products.extend(
+                assemble.assemble_skills(manifest, skills_root, tool_root, canonical_root)
+            )
+            break
     for tool in tools:
         manifest = adapters.load_manifest(tool, package / ADAPTERS_DIR_NAME)
         if not adapters.skill_supported(manifest):
@@ -728,7 +788,11 @@ def _skill_products(
                 }
             )
             continue
-        products.extend(assemble.assemble_skills(manifest, skills_root, tool_root))
+        if adapters.skill_discovery_mode(manifest) == assemble.CANONICAL_KIND:
+            continue  # canonical 已落地，避免重复登记到同一工具名下
+        products.extend(
+            assemble.assemble_skills(manifest, skills_root, tool_root, canonical_root)
+        )
     return products, skipped
 
 
@@ -795,6 +859,32 @@ def _plan_products(
     return planned
 
 
+def _orphan_skill_safe_to_take_over(
+    path: Path, checksum: str, *, allow_shell_rebuild: bool
+) -> bool:
+    """判断"无归属"残留 skill 目录能否安全接管（不违反"不静默覆盖人工改动"）。
+
+    - 目录内容摘要与发布源完全一致 → True（本产品旧副本/迁移残留，字节一致无用户数据）；
+    - canonical 位置缺 SKILL.md（损坏空壳、非有效 skill，harness 为 SSOT）→ True；
+    - 其余（有 SKILL.md 但内容被改、或 link 位置非标准残留）→ False，保留报冲突。
+
+    Args:
+        path: 残留目录路径。
+        checksum: 发布源目录摘要。
+        allow_shell_rebuild: canonical 产品为 True，允许重建无 SKILL.md 的损坏空壳。
+
+    Returns:
+        可安全接管返回 True。
+    """
+    if not path.is_dir() or is_link(path):
+        return False
+    if dir_hash(path) == checksum:
+        return True
+    if allow_shell_rebuild and not (path / assemble.SKILL_ENTRY_NAME).is_file():
+        return True
+    return False
+
+
 def _plan_skill_products(
     old: dict[str, Any], products: list[dict[str, Any]], conflicts: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
@@ -816,11 +906,42 @@ def _plan_skill_products(
         path = Path(product["path"])
         checksum = product["hash"]
         registered = (previous.get(product["tool"]) or {}).get(product["skill"])
-        current = dir_hash(path) if path.is_dir() else None
+        if product.get("kind") == assemble.LINK_KIND:
+            target = product.get("linkTo")
+            linked = is_link(path) and (
+                target is None or str(path.resolve()) == str(Path(target).resolve())
+            )
+            if linked:
+                planned.append({"product": product, "changed": False})
+                continue
+            # 迁移：旧副本 hash 与归属清单一致 → 允许替换为 link；否则视为人工改动。
+            if path.exists() and not is_link(path):
+                current = dir_hash(path) if path.is_dir() else None
+                if registered and current == registered.get("hash"):
+                    planned.append({"product": product, "changed": True})
+                    continue
+                # 无归属残留且与发布源字节一致 → 安全接管（写盘时移除旧副本再建链）
+                if not registered and _orphan_skill_safe_to_take_over(
+                    path, checksum, allow_shell_rebuild=False
+                ):
+                    product["adopt"] = True
+                    planned.append({"product": product, "changed": True})
+                    continue
+                reason = CONFLICT_MANAGED if registered else CONFLICT_UNOWNED
+                conflicts.append({"scope": ROOT_TOOL, "path": str(path), "reason": reason})
+            planned.append({"product": product, "changed": True})
+            continue
+        current = dir_hash(path) if path.is_dir() and not is_link(path) else None
         if current == checksum:
             planned.append({"product": product, "changed": False})
             continue
         if registered and current == registered.get("hash"):
+            planned.append({"product": product, "changed": True})
+            continue
+        if not registered and path.exists() and _orphan_skill_safe_to_take_over(
+            path, checksum, allow_shell_rebuild=True
+        ):
+            # canonical 由 harness 管理：损坏空壳/一致旧副本可从发布源安全重建
             planned.append({"product": product, "changed": True})
             continue
         if path.exists():
@@ -1101,10 +1222,14 @@ def _manifest_document(
             "hash": sha(str(product["content"]).encode("utf-8")),
         }
     for product in skill_products:
-        skills_assembly.setdefault(str(product["tool"]), {})[str(product["skill"])] = {
+        entry = {
             "path": str(product["path"]),
             "hash": str(product["hash"]),
+            "kind": product.get("kind", assemble.CANONICAL_KIND),
         }
+        if product.get("linkTo"):
+            entry["linkTo"] = str(product["linkTo"])
+        skills_assembly.setdefault(str(product["tool"]), {})[str(product["skill"])] = entry
     document: dict[str, Any] = {
         "version": version,
         "tools": list(tools),
@@ -1112,6 +1237,13 @@ def _manifest_document(
         "installedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
     if skill_products or (previous or {}).get("skillsAssembly"):
+        canonical = (previous or {}).get("skillsAssembly", {}).get(CANONICAL_SKILLS_KEY)
+        for product in skill_products:
+            if product.get("canonical"):
+                canonical = {"path": str(Path(product["canonical"]).parent)}
+                break
+        if canonical:
+            skills_assembly[CANONICAL_SKILLS_KEY] = canonical
         document["skillsAssembly"] = skills_assembly
     return document
 
@@ -1172,6 +1304,25 @@ def _snapshot_entries(
             raise Blocked(
                 "assembly_path_outside_tool_home: " + str(target_dir)
             ) from error
+        if product.get("kind") == assemble.LINK_KIND:
+            # link 只记元数据（sha=None），绝不 rglob 跟随进 canonical 造成重复字节。
+            # 记录写盘前的存在状态与旧指向，供 rollback 精确还原。
+            existed = is_link(target_dir)
+            prior = (
+                str(target_dir.resolve()) if existed and target_dir.exists() else None
+            )
+            entries.append(
+                {
+                    "root": ROOT_TOOL,
+                    "rel": rel_dir.as_posix(),
+                    "sha": None,
+                    "link": True,
+                    "linkTo": str(product.get("linkTo")),
+                    "existedBefore": existed,
+                    "priorLinkTo": prior,
+                }
+            )
+            continue
         relatives: set[str] = set()
         if source_dir.is_dir():
             relatives.update(
@@ -1222,6 +1373,10 @@ def _post_snapshot(
     """
     after: list[dict[str, Any]] = []
     for entry in entries:
+        if entry.get("link"):
+            # link 条目不按文件哈希比对，原样保留元数据（并发校验另在 _restore 处理）。
+            after.append(dict(entry))
+            continue
         target = roots[entry["root"]] / entry["rel"]
         after.append({**entry, "sha": _file_sha(target)})
     return {"roots": _roots_document(roots), "entries": after}
@@ -1269,6 +1424,17 @@ def _restore(backup: Path) -> None:
     document = json.loads((Path(backup) / "snapshot.json").read_text(encoding="utf-8"))
     roots = {name: Path(path) for name, path in document["roots"].items()}
     for entry in document["entries"]:
+        if entry.get("link"):
+            # link 不走 safe()（其拒绝 symlink），直接按根目录拼路径并校验边界。
+            root = roots[entry["root"]].resolve()
+            target = root / entry["rel"]
+            if not target.resolve().is_relative_to(root) and not is_link(target):
+                raise Blocked("unsafe_path: " + entry["rel"])
+            if is_link(target):
+                remove_link(target)
+            if entry.get("existedBefore") and entry.get("priorLinkTo"):
+                create_link(target, Path(entry["priorLinkTo"]))
+            continue
         target = safe(roots[entry["root"]], entry["rel"])
         if entry["sha"] is None:
             if target.is_file():
@@ -1346,19 +1512,33 @@ def _selected_tools_for_uninstall(
     return list(dict.fromkeys(selected))
 
 
-def _disposal_status(path: Path, checksum: Any, *, is_dir: bool = False) -> str:
-    """判定单个受管成品的处置方式（文件按哈希，目录按目录摘要）。
+def _disposal_status(
+    path: Path,
+    checksum: Any,
+    *,
+    is_dir: bool = False,
+    link_entry: bool = False,
+    link_to: Any = None,
+) -> str:
+    """判定单个受管成品的处置方式（文件按哈希，目录按摘要，link 按指向）。
 
     Args:
         path: 成品路径。
         checksum: 归属清单记录的哈希或目录摘要。
         is_dir: 为真时按目录口径比对（skill 目录）。
+        link_entry: 为真时按 link 口径判定（指向 canonical 才可删）。
+        link_to: link 期望指向的 canonical 路径。
 
     Returns:
-        ``missing``（已不存在）、``remove``（哈希一致，可删）或 ``preserve``（人工改动，保留）。
+        ``missing``（已不存在）、``remove``（可删）或 ``preserve``（人工改动，保留）。
     """
+    if link_entry:
+        if not (path.exists() or is_link(path)):
+            return "missing"
+        ok = not link_to or str(path.resolve()) == str(Path(link_to).resolve())
+        return "remove" if ok else "preserve"
     if is_dir:
-        if not path.is_dir():
+        if not path.is_dir() or is_link(path):
             return "missing"
         return "remove" if dir_hash(path) == checksum else "preserve"
     if not path.is_file():
@@ -1404,6 +1584,34 @@ def _agent_uninstall_plan(
     return plan
 
 
+def _canonical_in_use(
+    manifest: dict[str, Any], uninstalling: Sequence[str], canonical_path: str
+) -> bool:
+    """判断某 canonical 目录是否仍被"未卸载的工具"引用。
+
+    canonical 只在最后一个引用它的工具卸载后才可删除；link 工具的 ``linkTo``
+    与 canonical 工具自身的 ``path`` 都算引用。
+
+    Args:
+        manifest: 归属清单。
+        uninstalling: 本次卸载的工具名。
+        canonical_path: canonical 目录绝对路径文本。
+
+    Returns:
+        仍有其它工具引用返回 True。
+    """
+    leaving = set(uninstalling)
+    for tool, skills in (manifest.get("skillsAssembly") or {}).items():
+        if tool == CANONICAL_SKILLS_KEY or tool in leaving:
+            continue
+        for info in (skills or {}).values():
+            if str(info.get("path")) == canonical_path:
+                return True
+            if str(info.get("linkTo") or "") == canonical_path:
+                return True
+    return False
+
+
 def _skill_uninstall_plan(
     manifest: dict[str, Any], tools: Sequence[str], tool_root: Path
 ) -> list[dict[str, str]]:
@@ -1415,7 +1623,8 @@ def _skill_uninstall_plan(
         tool_root: 工具发现目录的用户根（全路径必须落在此根内）。
 
     Returns:
-        ``[{tool, skill, path, status, kind}]``。
+        ``[{tool, skill, path, status, kind, kindOf, linkTo?}]``；``kindOf`` 为
+        ``canonical`` / ``link``（旧清单缺省按 canonical）。
 
     Raises:
         Blocked: 成品路径不是绝对路径或不在工具发现根内。
@@ -1429,17 +1638,37 @@ def _skill_uninstall_plan(
             # 因此单独报专用原因码，而不是含糊的「路径越界」。
             if not path.is_absolute():
                 raise Blocked("assembly_path_not_absolute: " + str(path))
-            if not path.resolve().is_relative_to(tool_root):
+            # link 本身位于工具发现目录内，但 resolve() 会跳到 canonical；
+            # 对 link 用未解析路径判定越界，canonical 用解析后路径。
+            kind = info.get("kind")  # None = 旧格式（工具目录下整目录复制的真实副本）
+            is_link_entry = kind == assemble.LINK_KIND
+            is_canonical_entry = kind == assemble.CANONICAL_KIND
+            containment = path if is_link_entry else path.resolve()
+            if not containment.is_relative_to(tool_root):
                 raise Blocked("assembly_path_outside_tool_home: " + str(path))
-            plan.append(
-                {
-                    "tool": tool,
-                    "skill": skill,
-                    "path": str(path),
-                    "kind": "skill",
-                    "status": _disposal_status(path, info.get("hash"), is_dir=True),
-                }
+            status = _disposal_status(
+                path,
+                info.get("hash"),
+                is_dir=not is_link_entry,
+                link_entry=is_link_entry,
+                link_to=info.get("linkTo"),
             )
+            if is_canonical_entry:
+                # 只有"明确标记 canonical"的条目才延迟到 _cleanup_unreferenced_canonical 清理。
+                # 旧格式（kind 缺失）是工具目录下的真实副本，必须按摘要正常删除，
+                # 否则卸载后残留成孤儿目录，导致下次 install 报 unowned_conflict。
+                status = "preserve"
+            item = {
+                "tool": tool,
+                "skill": skill,
+                "path": str(path),
+                "kind": "skill",
+                "kindOf": kind or assemble.CANONICAL_KIND,
+                "status": status,
+            }
+            if info.get("linkTo"):
+                item["linkTo"] = str(info["linkTo"])
+            plan.append(item)
     return plan
 
 
@@ -1462,12 +1691,62 @@ def _apply_uninstall(
             continue
         path = Path(item["path"])
         if item.get("kind") == "skill":
-            shutil.rmtree(path, ignore_errors=True)
+            # 绝不 rmtree link：Windows Junction 的 rmtree 可能穿透到 canonical 目标。
+            if item.get("kindOf") == assemble.LINK_KIND or is_link(path):
+                remove_link(path)
+            else:
+                shutil.rmtree(path, ignore_errors=True)
             removed["skills"].append(item["tool"] + "/" + item["skill"])
         else:
             path.unlink(missing_ok=True)
             removed["agents"].append(item["tool"] + "/" + item["agent"])
     _prune_empty_dirs(base)
+    return removed
+
+
+def _cleanup_unreferenced_canonical(
+    manifest: dict[str, Any], uninstalling: Sequence[str], tool_root: Path
+) -> list[str]:
+    """卸载后清理"不再被任何工具引用"的 harness 管理 canonical 目录。
+
+    只删除归属清单里登记过的 skill 名（不碰 ~/.agents/skills 里 openspec 等其它
+    skill），且仅当该 canonical 目录 hash 与清单一致（未人工改动）才删。
+
+    Args:
+        manifest: 卸载前归属清单（含未卸载工具的 skill 登记）。
+        uninstalling: 本次卸载的工具名。
+        tool_root: 工具发现目录用户根。
+
+    Returns:
+        已删除的 canonical skill 名列表。
+    """
+    skills_assembly = manifest.get("skillsAssembly") or {}
+    canonical_info = skills_assembly.get(CANONICAL_SKILLS_KEY) or {}
+    canonical_root = canonical_info.get("path")
+    if not canonical_root:
+        return []
+    canonical_base = Path(str(canonical_root))
+    # 收集清单登记过的所有 canonical skill 路径与摘要。
+    candidates: dict[str, Any] = {}
+    for tool, skills in skills_assembly.items():
+        if tool == CANONICAL_SKILLS_KEY:
+            continue
+        for skill, info in (skills or {}).items():
+            if info.get("kind") == assemble.CANONICAL_KIND:
+                candidates[str(info.get("path"))] = info.get("hash")
+    removed: list[str] = []
+    for candidate, checksum in candidates.items():
+        if _canonical_in_use(manifest, uninstalling, candidate):
+            continue
+        path = Path(candidate)
+        if not path.is_dir() or is_link(path):
+            continue
+        if not path.resolve().is_relative_to(tool_root):
+            continue
+        if dir_hash(path) != checksum:
+            continue  # 人工改动，保留
+        shutil.rmtree(path, ignore_errors=True)
+        removed.append(path.name)
     return removed
 
 
@@ -1508,6 +1787,9 @@ def _update_manifest_after_uninstall(
     for tool in tools:
         assembly.pop(tool, None)
         skills_assembly.pop(tool, None)
+    # 保留键不是工具：当没有任何工具再登记 skill 时，一并移除 _canonical。
+    if not any(key != CANONICAL_SKILLS_KEY for key in skills_assembly):
+        skills_assembly.pop(CANONICAL_SKILLS_KEY, None)
     remaining_tools = [
         tool for tool in (manifest.get("tools") or []) if tool not in tools
     ]

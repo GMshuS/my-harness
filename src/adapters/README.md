@@ -17,7 +17,7 @@
 | `opencode` | Markdown | `~/.config/opencode/agents` | `~/.config/opencode/skills` | `mode: primary\|subagent` | 无（用工具默认） | `permissions` 规则表 | 无（由 `permissions` 表达） |
 | `codebuddy` | Markdown | `~/.codebuddy/agents` | `~/.codebuddy/skills` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
 | `claude-code` | Markdown | `~/.claude/agents` | `~/.claude/skills` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
-| `codex` | **TOML** | `~/.codex/agents` | 无（标 unsupported 跳过） | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
+| `codex` | **TOML** | `~/.codex/agents` | `~/.agents/skills`（canonical） | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
 
 标记为「待实测」的条目（各 manifest 的 `notes.pending`）需在真实工具上验证；
 验证结论无论正反，都只更新对应 manifest 的字段与策略，不动脚本。
@@ -39,7 +39,7 @@
 | `extension` | 是 | 成品文件扩展名（`.md` / `.toml`） |
 | `body_field` | TOML 必填 | 正文写入的字段名，codex 为 `developer_instructions`；Markdown 不声明 |
 | `discovery` | 是 | `{user, project}`；`~` 需展开为用户主目录，本期只写 `user`，`project` 仅登记 |
-| `skill_discovery` | 是 | `{supported, user?, project?, reason?}`；工具无原生 skill 目录时 `supported: false` 并写明 `reason`（如 codex），安装时标 unsupported 跳过、不阻断；`supported: true` 时 `user` / `project` 必填 |
+| `skill_discovery` | 是 | `{supported, mode?, user?, project?, reason?}`；`mode: canonical\|link`（缺省 `link`）：canonical 工具直接读 canonical 根（如 codex），link 工具在其发现目录建链接指向 canonical。`supported: true` 时 `user` / `project` 必填；`supported: false` 需写明 `reason`，安装时跳过不阻断 |
 | `field_map` | 是 | 语义键 → 本工具字段名；`description` 必填，`name` 可省略（省略时由 `downgrade.name` 声明 `omit`）；未列出的语义键必须由 `downgrade` 给出策略 |
 | `fixed` | 是 | 工具级固定字段，原样写入每个成品头部（可为空 `{}`） |
 | `tools` | 是 | `{style, names}`：`style` ∈ `booleans\|csv\|list\|omit`；`names` 映射语义工具键 → 工具名（字符串、列表或 `null`；`omit` 时可缺省） |
@@ -81,6 +81,16 @@
 3. 落盘路径：`<discovery.user 展开后>/<agent 名><extension>`；同名文件是否受管理由归属清单判定，
    不在清单内即视为用户文件，不覆盖。
 4. 模型字段一律不生成（各人用工具默认）。
+5. Skill canonical + link：canonical 根 `~/.agents/skills/<名>/` 由 harness 从发布包装入并管理
+   （唯一真相源）；`mode: link` 的工具在各自 `skill_discovery.user` 下建链接指向 canonical
+   （Windows Junction / Linux 相对 symlink），`mode: canonical` 的工具直接读 canonical、零 link。
+
+### skill 归属清单契约
+
+`manifest.json` 的 `skillsAssembly` 结构：`skillsAssembly[tool][skill] = {path, hash, kind, linkTo?}`，
+其中 `kind` 为 `canonical` / `link`；`linkTo` 仅 link 条目有，指向 canonical 同名目录。保留键
+`_canonical = {path}` 记录 canonical 根，遍历工具时必须跳过它。卸载只删 link，canonical 在最后
+一个引用它的工具卸载后才清理（仅删清单登记过且 hash 一致的目录，不碰 `~/.agents/skills` 里其它 skill）。
 
 ## 5. 待验证项汇总
 
@@ -89,3 +99,6 @@
 - `codex` 的 TOML 字段名（`developer_instructions` / `model_reasoning_effort` / `sandbox_mode`）与
   `features.*` 全局开关对子代理工具集的实际影响。
 - 降级后的实际效果（温度档位、权限级别是否被工具采纳）。
+- Skill link 跟随行为：CodeBuddy 已核实（能列出 Junction）；Claude Code 仅有 OpenSpec setup 文档声明、
+  未实测；OpenCode 目录本机缺失，跨目录重复发现问题依旧存在。
+- Windows Junction 上 `shutil.rmtree` 的真实行为（设计上完全绕开，见 §4 契约）。

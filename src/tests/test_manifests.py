@@ -64,6 +64,14 @@ class ManifestStructureTests(unittest.TestCase):
         for tool, manifest in self.manifests.items():
             self.assertEqual(manifest["tool"], tool, "manifest 的 tool 必须与目录名一致")
 
+    def test_skill_discovery_mode_is_valid(self) -> None:
+        modes = {"canonical", "link"}
+        for tool, manifest in self.manifests.items():
+            skill = manifest["skill_discovery"]
+            self.assertTrue(skill["supported"], tool + " 本版应全部支持 skill")
+            self.assertIn(skill.get("mode", "link"), modes, tool)
+        self.assertEqual(self.manifests["codex"]["skill_discovery"]["mode"], "canonical")
+
     def test_format_and_extension_agree(self) -> None:
         for tool, manifest in self.manifests.items():
             expected = FORMAT_EXTENSIONS[manifest["format"]]

@@ -7,6 +7,8 @@ dir_hash(root)：对目录内全部文件按相对路径排序后聚合 SHA-256�
 save(path, data)：创建父目录并写入 bytes、UTF-8 文本或 JSON；会覆盖指定文件，
     不自行备份、不检测并发、不提供原子写入，调用者负责归属与冲突检查。
 safe(root, relative)：解析并校验路径位于指定根目录内，拒绝越界路径与符号链接。
+is_link / create_link / remove_link：跨平台链接助手，Windows 用 Junction、POSIX 用相对 symlink；
+    Windows Junction 需查 reparse point 位（is_symlink() 对 Junction 返回 False）。
 
 本模块无命令行入口，被其他脚本以短名导入（flat-import）；除 save 外不主动写文件。
 """
@@ -15,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
 
@@ -136,3 +140,75 @@ def safe(root: Path | str, relative: Path | str) -> Path:
     if not result.resolve().is_relative_to(root_path) or result.is_symlink():
         raise Blocked("unsafe_path: " + str(relative))
     return result
+
+
+# Windows FILE_ATTRIBUTE_REPARSE_POINT：Junction / symlink 均置位。
+REPARSE_POINT = 0x400
+
+
+def is_link(path: Path | str) -> bool:
+    """判断路径是否为符号链接或 Windows Junction（不跟随目标）。
+
+    ``Path.is_symlink()`` 对 Windows Junction 返回 False，故在 Windows 上
+    另查 ``lstat().st_file_attributes`` 的 reparse point 位。
+
+    Args:
+        path: 待判定路径。
+
+    Returns:
+        是链接（symlink / Junction）返回 True，否则 False。
+    """
+    target = Path(path)
+    if target.is_symlink():
+        return True
+    if os.name == "nt":
+        try:
+            return bool(target.lstat().st_file_attributes & REPARSE_POINT)
+        except (OSError, AttributeError):
+            return False
+    return False
+
+
+def create_link(link: Path | str, target: Path | str) -> None:
+    """创建指向 canonical 的链接：Windows Junction / POSIX 相对 symlink。
+
+    Args:
+        link: 要创建的链接路径（其父目录会被创建）。
+        target: 链接指向的目标目录（canonical）。
+
+    Raises:
+        OSError: 创建链接失败（如目标不存在、权限不足）。
+    """
+    link_path = Path(link)
+    target_path = Path(target)
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        # mklink 输出走系统本地编码（如中文 Windows 的 GBK）；必须按字节捕获，
+        # 不可 text=True——否则 subprocess 读取线程按 UTF-8 解码会抛 UnicodeDecodeError。
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
+            check=True,
+            capture_output=True,
+        )
+    else:
+        link_path.symlink_to(
+            os.path.relpath(target_path, link_path.parent), target_is_directory=True
+        )
+
+
+def remove_link(path: Path | str) -> None:
+    """只删链接本身，绝不跟随/删除目标内容。
+
+    非链接路径直接返回（调用方据此区分「无需处理」）；Windows Junction 不是
+    ``is_symlink()``，用 ``rmdir`` 只移除链接、不动目标目录内容。
+
+    Args:
+        path: 要移除的链接路径。
+    """
+    target = Path(path)
+    if not is_link(target):
+        return
+    if target.is_symlink() or not target.is_dir():
+        target.unlink()
+    else:
+        target.rmdir()

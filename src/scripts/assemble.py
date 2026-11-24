@@ -28,7 +28,7 @@ from typing import Any
 import yaml
 
 import adapters
-from common import Blocked, dir_hash, save
+from common import Blocked, create_link, dir_hash, is_link, remove_link, save
 
 SRC_DIR = Path(__file__).resolve().parent.parent
 AGENTS_DIR = SRC_DIR / "agents"
@@ -38,6 +38,9 @@ BODY_SUFFIX = ".md"
 SKILL_ENTRY_NAME = "SKILL.md"
 MARKDOWN_FORMAT = "md"
 TOML_FORMAT = "toml"
+# skill 成品形态：canonical（整目录复制到唯一真相源）/ link（建链接指向 canonical）。
+CANONICAL_KIND = "canonical"
+LINK_KIND = "link"
 FRONTMATTER_DELIMITER = "---"
 BODY_HEAD_SEPARATOR = "\n\n"
 BODY_FRONTMATTER_MARK = "---"
@@ -228,16 +231,23 @@ def assemble_skills(
     manifest: dict[str, Any],
     skills_root: Path | str,
     home: Path | str | None = None,
+    canonical_root: Path | str | None = None,
 ) -> list[dict[str, Any]]:
-    """组装某工具下全部 skill 的目录复制计划（不写盘）。
+    """组装某工具下全部 skill 的目录复制/链接计划（不写盘）。
+
+    canonical 模式的工具（如 codex）目标是 canonical 目录本身；link 模式的工具
+    目标是其发现目录下的链接，``linkTo`` 指向 canonical 下同名目录。
 
     Args:
         manifest: 已校验的工具 manifest。
         skills_root: 发布包 ``skills/`` 目录。
         home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+        canonical_root: canonical skill 根目录；为空时取工具自身的发现目录
+            （兼容未引入 canonical 的调用）。
 
     Returns:
-        ``[{skill, tool, path, source, hash}]``；工具不支持 skill 时返回空列表。
+        ``[{skill, tool, path, source, hash, kind, canonical, linkTo?}]``；
+        工具不支持 skill 时返回空列表。
 
     Raises:
         Blocked: skill 目录含路径分隔符，或缺少 SKILL.md。
@@ -247,7 +257,9 @@ def assemble_skills(
     base = Path(skills_root)
     if not base.is_dir():
         return []
+    mode = adapters.skill_discovery_mode(manifest)
     directory = adapters.skill_discovery_dir(manifest, "user", home)
+    canonical = Path(canonical_root) if canonical_root is not None else directory
     tool = str(manifest.get("tool"))
     products: list[dict[str, Any]] = []
     for source in sorted(base.iterdir()):
@@ -258,24 +270,28 @@ def assemble_skills(
             raise Blocked("invalid_skill_name: " + str(name))
         if not (source / SKILL_ENTRY_NAME).is_file():
             raise Blocked("skill_missing_entry: " + name + "/" + SKILL_ENTRY_NAME)
-        products.append(
-            {
-                "skill": name,
-                "tool": tool,
-                "path": directory / name,
-                "source": source,
-                "hash": dir_hash(source),
-            }
-        )
+        product = {
+            "skill": name,
+            "tool": tool,
+            "path": (canonical if mode == CANONICAL_KIND else directory) / name,
+            "source": source,
+            "hash": dir_hash(source),
+            "kind": mode,
+            "canonical": str(canonical / name),
+        }
+        if mode == LINK_KIND:
+            product["linkTo"] = canonical / name
+        products.append(product)
     return products
 
 
 def write_skills(
     products: list[dict[str, Any]], dry_run: bool = False
 ) -> list[Path]:
-    """把 skill 目录整目录复制到目标发现目录（含 references/ 等资源）。
+    """把 skill 目录落地：canonical 整目录复制、link 建链接指向 canonical。
 
-    先删除目标目录再复制，保证目标与源字节一致（升级时不会残留已删除文件）。
+    canonical 先删除目标目录再复制，保证目标与源字节一致（升级无残留）；
+    link 只移除旧链接（绝不 rmtree 可能是 link 的路径）再建新链接。
 
     Args:
         products: ``assemble_skills`` 的返回值。
@@ -285,7 +301,8 @@ def write_skills(
         目标目录路径清单（顺序与入参一致）。
 
     Raises:
-        OSError: 目录无法删除或复制失败。
+        Blocked: link 目标位置被非链接的实体目录占用（拒绝覆盖他人目录）。
+        OSError: 目录无法删除、复制或链接创建失败。
     """
     paths: list[Path] = []
     for product in products:
@@ -293,9 +310,24 @@ def write_skills(
         paths.append(path)
         if dry_run:
             continue
-        if path.is_dir():
-            shutil.rmtree(path)
-        shutil.copytree(Path(product["source"]), path)
+        if product.get("kind") == LINK_KIND:
+            remove_link(path)
+            if path.exists():
+                if product.get("adopt"):
+                    # 规划阶段已核实为与发布源字节一致的无归属旧副本，移除后建链
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
+                else:
+                    raise Blocked("skill_link_path_occupied: " + str(path))
+            create_link(path, Path(product["linkTo"]))
+        else:
+            if is_link(path):
+                remove_link(path)
+            elif path.is_dir():
+                shutil.rmtree(path)
+            shutil.copytree(Path(product["source"]), path)
     return paths
 
 

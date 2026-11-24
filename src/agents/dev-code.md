@@ -10,14 +10,13 @@
    - 关键约束与风险点
 2. **再读取** `$DOC_PATH/dev-plan.md`（执行计划，非 SSOT）获取：
    - 当前批次任务清单及验收条件（位于 `<!-- BATCH_START -->` ~ `<!-- BATCH_END -->` 段）
-   - 已加载编码规范（如 `javascript-coding-standards`）
    - 测试档位、测试命令、测试文件位置约定（取自「测试策略」段）
    - 业务参数口径（如 `BATCH_MAX_LOC` / `BATCH_MAX_HOURS`）：**运行时经 `zmcpz-harness config resolve` 读取并带缺省值**，正文与代码都不写死数值
 3. 两份文件齐备且包含上述信息 → 直接使用，不重复探测
 4. `dev-plan.md` 缺失 → 终止并回报「计划缺失，请先执行 dev-plan」
 5. 计划要求与设计契约冲突（例如计划里的方案与设计不一致）→ **不自行改方案**，
    终止并回报「设计需修订」，由 dev-flow 回退 dev-design
-6. 仅加载 `dev-plan.md` 中指定的 `@xxx-coding-standards` 技能
+6. 调用 `language-coding-standards` skill 加载编码规范；语言从上下文（design「技术选型」）确定，不重复探测、不传递规范名
 
 ## 步骤2：编写代码
 

@@ -34,7 +34,7 @@ import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from common import Blocked, save, sha
+from common import Blocked, is_link, save, sha
 
 if TYPE_CHECKING:
     import yaml
@@ -841,6 +841,7 @@ ISSUE_MISSING_MANIFEST = "missing_installation_manifest"
 ISSUE_HASH_MISMATCH = "manifest_hash_mismatch"
 ISSUE_UNPARSABLE_AGENT = "unparsable_agent_file"
 ISSUE_UNPARSABLE_SKILL = "unparsable_skill_file"
+ISSUE_SKILL_LINK_BROKEN = "skill_link_broken"
 ISSUE_MISSING_SOURCE = "missing_source_path"
 ISSUE_MISSING_LOCAL_PATH = "missing_local_path"
 ISSUE_MISSING_ENTRY = "missing_entry"
@@ -1077,12 +1078,24 @@ def _check_skills(
     import yaml  # 延迟导入：仅 frontmatter 分支需要
 
     for tool, skills in (manifest.get("skillsAssembly") or {}).items():
+        if tool == "_canonical":
+            continue
         for skill, info in (skills or {}).items():
             path = Path(str(info.get("path")))
             if not path.is_absolute():
                 path = base / path
             label = str(tool) + "/" + str(skill)
-            entry = path / "SKILL.md"
+            if info.get("kind") == "link":
+                target = info.get("linkTo")
+                if (
+                    not is_link(path)
+                    or (target and str(path.resolve()) != str(Path(target).resolve()))
+                ):
+                    issues.append(ISSUE_SKILL_LINK_BROKEN + ": " + label)
+                    continue
+                entry = Path(str(target)) / "SKILL.md"  # 跟随到 canonical 校验正文
+            else:
+                entry = path / "SKILL.md"
             try:
                 text = entry.read_text(encoding="utf-8")
             except (OSError, UnicodeError):

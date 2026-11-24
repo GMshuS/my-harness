@@ -13,6 +13,7 @@ discovery:
 # skill 发现目录：Claude Code 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:
   supported: true
+  mode: link
   user: ~/.claude/skills
   project: .claude/skills
 
