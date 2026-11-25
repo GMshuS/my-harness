@@ -42,7 +42,7 @@ tools:
     webfetch:
       - WebFetch
     task:
-      - Task
+      - Agent
     skill:
       - Skill
 

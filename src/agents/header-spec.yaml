@@ -95,7 +95,7 @@ agents:
       bash: true
       webfetch: false
       task: true
-      skill: false
+      skill: true
     permission:
       level: docs_only
       edit:
