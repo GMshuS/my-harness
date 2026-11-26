@@ -121,18 +121,18 @@ agents:
     permission:
       level: docs_only
 
-  # 编码角色：按 dev-plan.md 批次实现、写测试、勾选复选框。
+  # 编码角色：按 dev-design.md 方案与 dev-plan.md 任务编写代码、自检并产出成果报告。
   dev-code:
     name: dev-code
-    description: 按 dev-plan.md 批次实现代码与单元测试，并勾选任务复选框
+    description: 按 dev-design.md 方案与 dev-plan.md 任务编写代码、执行语法级自检并产出编码成果报告
     mode: subagent
-    temperature: 0.3
+    temperature: 0.2
     tools:
       read: true
       write: true
       edit: true
       bash: true
-      webfetch: true
+      webfetch: false
       task: false
       skill: true
     permission:
