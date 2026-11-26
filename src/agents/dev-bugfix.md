@@ -13,10 +13,10 @@
 ## 步骤1：上下文读取
 
 1. 先读取 `$REVIEW_FILE`，获取问题清单、根因与修复方案
-2. 再读取 `$DOC_PATH/dev-design.md`，获取方案契约（架构分层、数据模型与接口契约、关键约束）
+2. 再读取 `$DOC_PATH/dev-design.md`：frontmatter 按字段名精确读取；其余方案信息（技术栈、约束）按语义从全文提取，不依赖章节名与编号
 3. 再读取 `$DOC_PATH/dev-plan.md`，获取测试策略（档位、测试命令、测试文件位置约定）
 4. 从 `$REVIEW_FILE`「用例级结果」段提取回归基线 `$BASELINE`
-5. 调用 `language-coding-standards` skill；语言/框架从 `dev-design.md`「技术选型」取
+5. 调用 `language-coding-standards` skill；语言/框架取第 2 步提取的技术栈结论，不重复探测
 
 ## 步骤2：修复
 

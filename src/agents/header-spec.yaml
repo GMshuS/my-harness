@@ -151,7 +151,7 @@ agents:
     tools:
       read: true
       write: true
-      edit: true
+      edit: false
       bash: true
       webfetch: false
       task: false
@@ -175,7 +175,7 @@ agents:
       write: true
       edit: true
       bash: true
-      webfetch: true
+      webfetch: false
       task: false
       skill: true
     permission:
