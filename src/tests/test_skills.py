@@ -1,7 +1,7 @@
 """skill 部署用例：canonical + link 架构的组装、迁移、幂等、漂移、卸载与 doctor。
 
 发布包用「复制真实 agents/adapters/templates/skills + 最小 scripts 占位」构造：
-真实 4 个 skill 与 4 份 manifest 保证目录通路被真数据驱动。基地与发现目录经
+真实随包 skill 与 4 份 manifest 保证目录通路被真数据驱动。基地与发现目录经
 ZMCPZ_HARNESS_HOME 注入临时目录，绝不写真实主目录。
 
 架构：canonical 在 ~/.agents/skills/<name>/（harness 管理，唯一真相源）；
@@ -349,7 +349,7 @@ class UninstallSkillTests(SkillsBase):
         self.assertTrue((self.canonical_root / SKILL_NAMES[0]).is_dir())
         summary = installation.uninstall(installation.UninstallRequest(tools=("codex",)))
         self.assertEqual(len(summary["removed"]["canonical"]), len(SKILL_NAMES))
-        # 4 个 canonical 子目录被清理；根目录本身保留（可能有 openspec 等其它 skill）。
+        # 各 canonical 子目录被清理；根目录本身保留（可能有 openspec 等其它 skill）。
         for skill in SKILL_NAMES:
             self.assertFalse((self.canonical_root / skill).exists())
 

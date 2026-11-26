@@ -238,7 +238,7 @@ class DevDesignBodyTests(unittest.TestCase):
     def test_dev_design_requires_write_gate_and_three_source_basis(self) -> None:
         body = read_body("dev-design")
 
-        self.assertIn("写入决策门禁", body, "必须声明写入决策门禁（人确认才落盘）")
+        self.assertIn("滚动批量确认门禁", body, "必须声明滚动批量确认门禁（人确认才落盘）")
         self.assertIn("无人确认不写入", body, "门禁必须写进铁律")
         self.assertIn("无草案文件", body, "未确认内容不得以草案形式落盘")
 
@@ -349,21 +349,20 @@ class DevPlanBodyTests(unittest.TestCase):
 
 
 class PrdFlowContractTests(unittest.TestCase):
-    """prd-flow：第 0 步模板解析、知识库先查后问、SSOT 仅 git add prd.md。"""
+    """prd-flow：第 0 步调用模板 skill、知识库先查后问、SSOT 仅 git add prd.md。"""
 
     def test_step_zero_template_and_knowledge_protocol(self) -> None:
         body = read_body("prd-flow")
 
-        self.assertIn("第 0 步", body, "必须新增「第 0 步：模板解析」")
+        self.assertIn("第 0 步", body, "必须保留「第 0 步：模板解析」")
         self.assertIn(
-            "zmcpz-harness templates --kind prd", body, "第 0 步必须调 templates 命令"
+            "`template-resolution` skill", body, "第 0 步必须显式调用模板 skill"
         )
-        self.assertIn("--json", body, "第 0 步必须使用 JSON 输出以便解析")
+        self.assertIn("kind=prd", body, "调用 skill 时必须传入 kind=prd")
         self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
-        self.assertIn("candidates", body, "未命中时列候选让用户选一次")
-        self.assertIn("模板缺失", body, "effectivePath 缺失时必须回退最小骨架并提示")
-        self.assertIn("暂不加载全文", body, "第 0 步只解析，不提前套模板")
-        self.assertIn("草稿前加载", body, "进入 draft 时才加载模板全文")
+        self.assertIn("缺失即阻断", body, "模板缺失即阻断，不回退最小骨架")
+        self.assertNotIn("最小骨架", body, "正文不得保留兜底骨架")
+        self.assertIn("draft 前加载全文", body, "进入 draft 时才加载模板全文")
 
         self.assertIn("config resolve", body, "知识库协议必须经 config resolve 取来源")
         self.assertIn("先查后问", body, "知识库检索必须先查后问")
@@ -385,7 +384,7 @@ class PrdFlowContractTests(unittest.TestCase):
 
 
 class DevDesignContractTests(unittest.TestCase):
-    """dev-design：去掉 productSources，新增第 0 步与知识库协议，SSOT 只 git add。"""
+    """dev-design：去掉 productSources，第 0 步调用模板 skill，SSOT 只 git add。"""
 
     def test_no_product_sources_and_step_zero_template(self) -> None:
         body = read_body("dev-design")
@@ -395,12 +394,13 @@ class DevDesignContractTests(unittest.TestCase):
         )
         self.assertIn("用户显式给出的 `prd.md` 路径", body, "类型A 定位方式必须改写")
 
-        self.assertIn("第 0 步", body, "必须新增「第 0 步：模板解析」")
+        self.assertIn("第 0 步", body, "必须保留「第 0 步：模板解析」")
         self.assertIn(
-            "zmcpz-harness templates --kind dev", body, "第 0 步必须调 templates 命令"
+            "`template-resolution` skill", body, "第 0 步必须显式调用模板 skill"
         )
+        self.assertIn("kind=dev", body, "调用 skill 时必须传入 kind=dev")
         self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
-        self.assertIn("candidates", body, "未命中时列候选让用户选一次")
+        self.assertIn("缺失即阻断", body, "模板缺失即阻断，不回退最小骨架")
 
         self.assertIn("config resolve", body, "知识库协议必须经 config resolve 取来源")
         self.assertIn("先查后问", body, "知识库检索必须先查后问")
@@ -412,22 +412,24 @@ class DevDesignContractTests(unittest.TestCase):
             "git add $DOC_PATH/dev-design.md", body, "确认后只 git add SSOT 文件"
         )
         self.assertIn("不 commit", body, "不自动提交")
-        self.assertIn("非 Git 仓库", body, "非 Git 仓库警告并跳过")
 
-    def test_dev_design_explore_layer_and_staged_write(self) -> None:
+    def test_dev_design_explore_layer_and_one_shot_write(self) -> None:
         body = read_body("dev-design")
 
         self.assertIn("对话自由，产物不自由", body, "讨论阶段不得被模板约束")
-        self.assertIn("阶段式落笔", body, "写入节奏必须改为阶段式")
-        self.assertIn("W1", body, "必须有 W1 调查落笔")
-        self.assertIn("W2", body, "必须有 W2 决策落笔")
+        self.assertIn("滚动批量确认", body, "确认机制必须改为按轮批量")
+        self.assertIn("一次性成文", body, "写入节奏必须改为一次性成文")
+        self.assertNotIn("阶段式落笔", body, "不再保留阶段式落笔")
         self.assertIn("未决问题", body, "未决问题必须显式落点")
         self.assertIn("待确认项", body, "未决问题写入第 9 章")
         self.assertIn("只读", body, "调查必须保持只读")
         self.assertIn("并行", body, "多模块调查必须允许并行只读")
         self.assertIn("`name`", body, "frontmatter 必须声明 name 字段")
         self.assertIn("`iteration`", body, "state 表必须列出 iteration")
-        self.assertIn("用户确认 / init 指定 / 最小骨架", body, "模板来源必须可追溯")
+        self.assertIn("用户确认 / init 指定", body, "模板来源必须可追溯")
+        self.assertNotIn("回退", body, "模板缺失阻断，不回退兜底骨架")
+        self.assertNotIn("W1", body, "不再保留 W1 阶段式落笔")
+        self.assertNotIn("W2", body, "不再保留 W2 阶段式落笔")
 
     def test_dev_design_does_not_name_downstream_agents(self) -> None:
         body = read_body("dev-design")

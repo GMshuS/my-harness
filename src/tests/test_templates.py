@@ -264,10 +264,13 @@ class DevTemplateTests(unittest.TestCase):
                 ):
                     self.assertIn("`" + field + "`", text)
                 self.assertIn(name + "@", text, "template 字段须指向本模板文件")
-                for selection in ("用户确认", "init 指定", "最小骨架"):
+                for selection in ("用户确认", "init 指定"):
                     self.assertIn(
-                        selection, text, "template_selection 三值必须写清"
+                        selection, text, "template_selection 两值必须写清"
                     )
+                self.assertNotIn(
+                    "最小骨架", text, "模板缺失即阻断，不保留兜底值"
+                )
 
     def test_dev_templates_state_layout_discipline(self) -> None:
         for name, body in self.bodies.items():

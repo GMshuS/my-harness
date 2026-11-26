@@ -2,3 +2,4 @@
 src/scripts/_vendor
 src/scripts/__pycache__
 src/tests/__pycache__
+src/skills/prompt-author-workspace
