@@ -4,12 +4,12 @@
 
 ## 步骤1：上下文读取
 
-1. 读取 `$DOC_PATH/dev-design.md`（开发流程唯一 SSOT），取得技术选型（语言/框架/版本）、总体设计与详细设计中的架构、数据模型、接口契约、关键约束与风险点。
+1. 读取 `$DOC_PATH/dev-design.md`（开发流程唯一 SSOT）：frontmatter 的 `status` / `name` / `revision` 按字段名精确读取；其余方案信息（技术栈、架构与模块边界、数据模型与接口契约、风险与约束）按语义从全文提取，不依赖章节名与编号。
 2. 读取 `$DOC_PATH/dev-plan.md`（执行计划，非 SSOT），取得当前批次任务清单及验收条件（`<!-- BATCH_START -->` ~ `<!-- BATCH_END -->` 段）、测试策略中的测试档位、测试命令、测试文件位置约定，以及业务参数口径（如 `BATCH_MAX_LOC` / `BATCH_MAX_HOURS`，运行时经 `zmcpz-harness config resolve` 读取并带缺省值，正文与代码都不写死数值）。
 3. 两份文件齐备且包含上述信息 → 直接使用。
 4. `dev-plan.md` 缺失 → 终止并回报「计划缺失，请先执行 dev-plan」。
 5. 计划要求与设计契约冲突 → 保持设计方案原样，终止并回报「设计需修订」。
-6. 按技术选型自动判定语言，加载 `language-coding-standards` skill。
+6. 按设计中的技术栈结论判定语言，加载 `language-coding-standards` skill。
 
 ## 步骤2：编写代码
 
