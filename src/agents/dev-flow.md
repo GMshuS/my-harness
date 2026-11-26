@@ -2,7 +2,7 @@
 
 ## 职责边界
 
-dev-flow 的操作范围限定为：
+dev-flow 是纯调度器，操作范围限定为：
 
 | 动作 | 唯一形式 |
 |---|---|
@@ -41,7 +41,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 
 | 场景 | 上限 | 触顶动作 |
 |---|---|---|
-| 产物断言 / 批次重试（`@dev-plan` / `@dev-code`） | 2 次 | 上报人工 |
+| 产物断言 / 批次重试（`@dev-plan` / `@dev-code`） | 重试上限 2 次 | 上报人工 |
 | `iteration`（修复轮次） | 3（已执行 3 轮修复 / 4 轮审查） | `status=blocked`，上报人工 |
 | 计划确认修正 | 5 轮 | `status=cancelled`，上报人工 |
 
@@ -58,7 +58,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
    - `status: 已确认` → 通过
    - 其它取值（`待补充` / 缺失 / 不可解析）→ **阻断**：「设计未确认（status: XXX），请先完成 dev-design 并人工确认」
    - **人显式启动 dev-flow 即视为批准**：批准来源唯一；本步骤校验字段仅为 `status`
-3. **记录设计契约**：摘录 frontmatter 的 `schema`（须为 `dev-design/v1`）、`revision`、`inputType`，供 state 镜像与交付汇总使用
+3. **记录设计契约**：摘录 frontmatter 的 `schema`（须为 `dev-design/v1`）、`revision`、`inputType`，供 state 镜像使用；交付摘要取自 `dev-plan.md` 的 HANDOFF 段
 4. **校验 state 文件** `$DOC_PATH/dev-flow-state.json`：
    - 不存在 → 按「首次启动」初始化（见「初始化」）
    - 存在 → 校验 8 字段齐全（`schema` / `feature` / `docPath` / `stage` / `status` / `revision` / `iteration` / `time`）；缺字段或不可解析 → **阻断**「状态文件损坏，请人工介入」
@@ -94,7 +94,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 2. 调用 `@dev-plan`，prompt 写明：「`$DOC_PATH`：<实际值>；设计输入：`$DOC_PATH/dev-design.md`」
 3. 从 dev-plan 返回摘要确认规划完成
 4. 更新 state：`stage=dev-plan`、`status=awaiting-confirm`
-5. **产物断言**：`$DOC_PATH/dev-plan.md` 必须存在且含 `<!-- BATCH_START -->` 标记段；不满足 → 按「重试与终止上限」重新调用 `@dev-plan`
+5. **产物断言**：`$DOC_PATH/dev-plan.md` 必须存在且同时含 `<!-- BATCH_START -->` / `<!-- HANDOFF_START -->` 标记段；不满足 → 按「重试与终止上限」重新调用 `@dev-plan`
 
 #### 步骤1.2：计划确认
 
@@ -136,7 +136,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
    - **无法判定（环境阻断）** → **终止并上报人工**：
      - 更新 state `status=blocked`
      - 从 `review-v{iteration}.md` 提取「环境阻断原因」与「建议动作」字段原文，上报：「验证环境不可用：<环境阻断原因>。请人工处理：<建议动作>；处理完成后清理 `$DOC_PATH/` 重新执行 dev-flow」
-     - 本分支动作止于 `blocked` + 上报
+     - 本分支动作止于 `blocked` + 上报，`iteration` 保持原值、不消耗 iteration
    - 不通过：
      a. 从 `$DOC_PATH/dev-flow-state.json` 读取 `iteration`
      b. 若触发「重试与终止上限」的 iteration 上限 → **上报后终止**：
@@ -152,10 +152,8 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 
 1. 生成提交信息：调用 `commit-msg-format` skill 生成 `$DOC_PATH/commit-msg.txt`
    骨架：`{type}: {标题}` / `需求概述：..`（单行）/ `修改原因：..`（单行）/ `修改方案：..`（单行）/ `修改说明：` 换行 `1) ..` / `测试建议：` 换行 `1) ..` / `--- MODIFIED FILES ---` / `- {相对路径}`
-   - 以下均为**按标题摘录段落原文**：
-     - 需求概述：`dev-design.md`「背景与问题」的目标段
-     - 修改原因：`dev-design.md`「背景与问题」的现状/动因段；纯新增写「不适用（新增功能）」
-     - 修改方案：`dev-design.md`「关键决策与方案」的采纳方案段
+   - 以下均为原文摘录、不概括不改写：
+     - 需求概述 / 修改原因 / 修改方案：`$DOC_PATH/dev-plan.md` 的 `<!-- HANDOFF_START -->` / `<!-- HANDOFF_END -->` 标记段内三行键值原文
      - 修改说明：`$DOC_PATH/dev-plan.md`「任务拆解」段（面向业务）
      - 测试建议：`$DOC_PATH/dev-plan.md` 对应任务的验收条件
    - 改动文件清单：从 `$DOC_PATH/dev-code.md`「涉及文件」行 + 全部 `$DOC_PATH/bugfix-v*.md`「修改文件列表」段机械提取，合并去重
