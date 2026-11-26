@@ -1,6 +1,6 @@
 ---
 name: language-coding-standards
-description: 进行任何代码生成或代码审查时调用本技能以加载目标语言编码规范；语言从上下文（dev-design「技术选型」）确定，缺失时扫描项目文件探测。适用于 Python/Go/JavaScript-TypeScript/C-C++/SQL。
+description: 进行任何代码生成或代码审查时调用本技能以加载目标语言编码规范；语言由调用方在上下文中给出，未给出时扫描项目文件探测。适用于 Python/Go/JavaScript-TypeScript/C-C++/SQL。
 ---
 
 # 语言编码规范（上下文优先 + 探测兜底）
@@ -9,7 +9,7 @@ description: 进行任何代码生成或代码审查时调用本技能以加载�
 
 ## 步骤1：确定目标语言
 
-1. 上下文优先：若上下文已明确目标语言（如 `dev-design.md`「技术选型」段写明的语言/框架/版本），直接采用，不重复探测。
+1. 上下文优先：调用方已在上下文中给出目标语言/框架时直接采用，不重复探测。
 2. 探测兜底：上下文无明确语言时，扫描项目根目录：
    - `package.json` / `tsconfig.json` / `*.js` / `*.ts` / `*.tsx` / `*.jsx` → `references/javascript-coding-standards.md`
    - `setup.py` / `pyproject.toml` / `requirements.txt` / `*.py` → `references/python-coding-standards.md`
