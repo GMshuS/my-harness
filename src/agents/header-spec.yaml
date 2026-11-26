@@ -1,4 +1,4 @@
-# 角色取值层（Role layer）：7 个 agent 的语义取值，与工具格式完全解耦。
+# 角色取值层（Role layer）：8 个 agent 的语义取值，与工具格式完全解耦。
 #
 # 分层边界（三类参数归属，不得混放）：
 #   1. 角色取值（本文件）：name / description / mode / temperature / tools / permission
@@ -176,6 +176,27 @@ agents:
       edit: true
       bash: true
       webfetch: false
+      task: false
+      skill: true
+    permission:
+      level: workspace_write
+      edit:
+        "*": allow
+      bash:
+        "*": allow
+
+  # 完整修复角色：单 agent 跑分析 → 确认 → 修复 → 验证 → 交付。
+  bugfix-flow:
+    name: bugfix-flow
+    description: 完整 Bug 修复流程：分析根因 → 方案确认 → 执行修复 → 编译验证 → 生成提交信息 → 总结交付
+    mode: primary
+    temperature: 0.3
+    tools:
+      read: true
+      write: true
+      edit: true
+      bash: true
+      webfetch: true
       task: false
       skill: true
     permission:

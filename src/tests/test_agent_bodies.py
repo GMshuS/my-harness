@@ -92,6 +92,42 @@ class AgentBodyBaselineTests(unittest.TestCase):
                 )
 
 
+class BugfixFlowBodyTests(unittest.TestCase):
+    """迁移后的完整修复流程正文：纯 MD、产物契约与本项目 skill 映射。"""
+
+    def setUp(self) -> None:
+        self.body = read_body("bugfix-flow")
+
+    def test_body_is_plain_markdown_with_doc_path(self) -> None:
+        self.assertTrue(self.body.startswith("# 角色："))
+        self.assertFalse(self.body.startswith("---"), agent_missing("bugfix-flow"))
+        self.assertIn("$DOC_PATH", self.body, "产物路径必须锚在 $DOC_PATH")
+
+    def test_body_uses_project_skill_names(self) -> None:
+        for skill in (
+            "language-coding-standards",
+            "build-verify",
+            "test-verify",
+            "commit-msg-format",
+        ):
+            with self.subTest(skill=skill):
+                self.assertIn("`" + skill + "`", self.body, "必须调用本项目已有 skill")
+        self.assertNotIn("language-detect", self.body, "源项目 skill 名必须改净")
+        self.assertNotIn("git-autocommit", self.body, "本项目未实现该 agent")
+
+    def test_body_keeps_flow_contracts(self) -> None:
+        for token in (
+            ".flow-state.json",
+            "fix-plan-v{$ATTEMPT}.md",
+            "fix-result-v{$ATTEMPT}.md",
+            "commit-msg.txt",
+            "请确认（第 $ROUND_COUNT/5 轮）",
+            "请确认修复结果",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.body, "迁移必须保留原流程契约")
+
+
 class DeveloperAgentContractTests(unittest.TestCase):
     """三份开发正文的双读契约与版本化产物命名。"""
 

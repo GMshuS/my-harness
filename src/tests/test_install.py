@@ -39,7 +39,7 @@ EXTENSIONS = {
     "codex": ".toml",
 }
 PACKAGE_COPY_DIRS = ("agents", "adapters", "templates")
-AGENT_COUNT = 7
+AGENT_COUNT = 8
 VERSION_TEXT = "0.1.0"
 
 
@@ -151,7 +151,7 @@ class InstallLayoutTests(InstallTestBase):
             "运行依赖已改由 .venv 承载，基地不再写 runtime.local.json",
         )
 
-        # 第三层：四工具发现目录，各 7 份成品。
+        # 第三层：四工具发现目录，各 8 份成品。
         declared = adapters.declared_agents(adapters.load_header_spec())
         self.assertEqual(len(declared), AGENT_COUNT)
         for tool in TOOLS:

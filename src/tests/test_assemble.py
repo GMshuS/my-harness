@@ -191,7 +191,7 @@ class AssembleWriteTests(unittest.TestCase):
             adapters.declared_agents(self.header_spec),
             "成品顺序必须与 header-spec 声明顺序一致",
         )
-        self.assertEqual(len(products), 7, "七个 agent 正文都必须可组装")
+        self.assertEqual(len(products), 8, "八个 agent 正文都必须可组装")
 
     def test_write_products_writes_files_and_is_byte_stable(self) -> None:
         first = assemble.assemble_all(

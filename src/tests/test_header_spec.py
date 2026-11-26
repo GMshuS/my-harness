@@ -1,4 +1,4 @@
-"""header-spec 用例：7 个 agent 的角色字段完整性、取值域与工具词汇一致性。"""
+"""header-spec 用例：8 个 agent 的角色字段完整性、取值域与工具词汇一致性。"""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ EXPECTED_AGENTS = {
     "dev-code",
     "dev-code-review",
     "dev-bugfix",
+    "bugfix-flow",
 }
 ROLE_FIELDS = ("name", "description", "mode", "temperature", "tools", "permission")
 VALID_MODES = {"primary", "subagent"}
@@ -43,7 +44,7 @@ class HeaderSpecTests(unittest.TestCase):
         self.vocabulary: dict[str, str] = self.spec["tools_vocabulary"]
         self.levels: dict[str, str] = self.spec["permission_levels"]
 
-    def test_all_seven_agents_declare_full_role_fields(self) -> None:
+    def test_all_eight_agents_declare_full_role_fields(self) -> None:
         self.assertEqual(set(self.agents), EXPECTED_AGENTS)
         for agent_name, role in self.agents.items():
             for field in ROLE_FIELDS:
