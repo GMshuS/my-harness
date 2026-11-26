@@ -34,14 +34,18 @@ RULE_TITLES = (
 )
 # 设计 6.1.2 / header-spec.yaml 的语义键集合。
 SEMANTIC_KEYS = ("name", "description", "mode", "temperature", "tools", "permission")
-# 设计 6.1.3 判定表 5 行：(输入特征, 对象, 动作)。
+# 设计 6.1.3 判定表 6 行（含无法归类文件的反问行）：(输入特征, 对象, 动作)。
 DECISION_ROWS = (
     ("指定文件在 `skills/` 下或名为 `SKILL.md`", "skill", "审查修改"),
     ("指定文件在 `agents/` 下或以 `# 角色：` 开头", "agent", "审查修改"),
+    ("指定文件不在上述两类路径且内容也无上述特征", "待确认（反问）", "审查修改（待对象确认后）"),
     ("无文件 + 措辞明确指 skill", "skill", "创建"),
     ("无文件 + 措辞明确指 agent", "agent", "创建"),
     ("无文件 + 措辞模糊", "待确认（反问）", "创建（待对象确认后）"),
 )
+# 问题清单固定列头与判定取值，防止跨次产出语义漂移。
+ISSUE_TABLE_HEADER = "`规则 | 判定 | 位置与问题 | 修改建议`"
+VERDICTS = ("`符合`", "`不符合`", "`不适用`")
 # 工具专属字段归属 manifest 层，编写层不得硬编码。
 TOOL_ONLY_TOKENS = ("codex", "claude-code", "permissionMode", "effort", "TOML")
 
@@ -171,6 +175,15 @@ class L2ContractAndDecisionTests(unittest.TestCase):
         for key in SEMANTIC_KEYS:
             with self.subTest(key=key):
                 self.assertIn("`" + key + "`", l2, "L2 必须列出语义键：" + key)
+        for token in (
+            "tools_vocabulary",
+            "permission_levels",
+            "取值本身以 `src/agents/header-spec.yaml` 为准",
+            "产出取值段前先读取该文件",
+            "不新造键名或级别",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, l2, "L2 必须声明取值真相源：" + token)
         for token in TOOL_ONLY_TOKENS:
             with self.subTest(token=token):
                 self.assertNotIn(token, l2, "L2 不得硬编码工具字段：" + token)
@@ -222,13 +235,23 @@ class ReviewFlowTests(unittest.TestCase):
             "只读",
             "L1 九条",
             "问题清单",
-            "未命中",
             "修改稿",
             "取值段修改稿",
             "不复制准则条文",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, flow, "审查流程必须声明：" + token)
+
+    def test_review_issue_table_verdicts_are_unambiguous(self) -> None:
+        text = read_skill()
+        flow = section_between(text, REVIEW_HEADING, CHECK_HEADING)
+        self.assertIn(ISSUE_TABLE_HEADER, flow, "问题清单列头与列序必须固定")
+        for verdict in VERDICTS:
+            with self.subTest(verdict=verdict):
+                self.assertIn(verdict, flow, "判定取值必须固定：" + verdict)
+        self.assertNotIn("命中 / 未命中", flow, "不得使用语义歧义的命中/未命中")
+        self.assertIn("只修正判定为 `不符合` 的条目", flow, "修改稿只修正不符合条目")
+        self.assertIn("列序与判定取值在每次产出中保持一致", flow, "必须声明清单格式跨次一致")
 
 
 class SelfCheckTests(unittest.TestCase):
@@ -243,8 +266,10 @@ class SelfCheckTests(unittest.TestCase):
             "assemble_body_has_frontmatter",
             "header-spec.yaml",
             "L2 语义键表",
+            "清单格式不符",
             "不静默",
             "幂等",
+            "问题清单列头与判定取值均固定",
             "不写盘",
         ):
             with self.subTest(token=token):

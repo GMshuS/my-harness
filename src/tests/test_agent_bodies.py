@@ -133,7 +133,9 @@ class DeveloperAgentContractTests(unittest.TestCase):
 
     def test_bugfix_agent_forbids_root_cause_reanalysis(self) -> None:
         bugfix = read_body("dev-bugfix")
-        self.assertIn("不重新分析根因", bugfix, "修复只按审查方案执行")
+        self.assertIn(
+            "根因与修复方案以 `$REVIEW_FILE` 为准", bugfix, "修复只按审查方案执行"
+        )
 
 
 LEVEL_BODIES = ("prd-flow", "dev-design", "dev-flow", "dev-plan")
