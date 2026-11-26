@@ -11,8 +11,8 @@
 
 1. 读 `$DOC_PATH/dev-code.md`：代码文件清单、功能摘要、待补充项。
 2. 读 `$DOC_PATH/dev-plan.md`：批次任务、验收条件、测试档位与测试命令（取「测试策略」段）。
-3. 读 `$DOC_PATH/dev-design.md`：设计契约（架构分层、数据模型、接口契约、关键约束）；与计划冲突时以设计为准，并登记为问题。
-4. 加载 `language-coding-standards` skill；语言/框架只取 design「技术选型」，不重复探测。
+3. 读 `$DOC_PATH/dev-design.md`：frontmatter 的 `status` / `schema` / `template` / `revision` / `inputType` 按字段名精确读取；其余设计信息（技术栈、架构与模块边界、数据模型与接口契约、风险与约束）按语义从全文提取，不依赖章节名与编号，模板变化不影响本节。与计划冲突时以设计为准，并登记为问题。
+4. 加载 `language-coding-standards` skill；语言/框架取上一步提取的技术栈结论，不重复探测。
 
 ## 步骤 2：审查
 
