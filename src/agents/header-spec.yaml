@@ -60,10 +60,10 @@ agents:
       bash:
         "*": allow
 
-  # 设计角色：只读调查 + 逐条确认结论，阶段末统一落笔 dev-design.md（SSOT）。
+  # 设计角色：只读调查 + 按轮批量确认结论，阶段末一次性成文 dev-design.md（SSOT）。
   dev-design:
     name: dev-design
-    description: 开发设计：只读调查、逐条确认、阶段式落笔，产出 dev-design.md（开发流程唯一 SSOT）
+    description: 开发设计：只读调查、按轮批量确认、一次性成文，产出 dev-design.md（开发流程唯一 SSOT）
     mode: primary
     temperature: 0.5
     tools:
@@ -73,7 +73,7 @@ agents:
       bash: true
       webfetch: true
       task: false
-      skill: false
+      skill: true
     permission:
       level: docs_only
       edit:
