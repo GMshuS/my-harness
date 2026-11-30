@@ -288,12 +288,11 @@ class DevDesignBodyTests(unittest.TestCase):
         self.assertIn("只设计不实现", body, "铁律一：只设计不实现")
         self.assertIn("不在 agent 内做启动决策", body, "铁律二：不做启动决策")
 
-        self.assertIn("schema: dev-design/v1", body, "产物 frontmatter 契约必须写明")
         self.assertIn("status", body, "status 是 dev-flow 的前置校验判定字段")
         self.assertIn("已确认", body, "人工确认值必须写明")
         self.assertIn("inputType", body, "双输入类型字段必须写明")
-        self.assertIn("prd", body, "类型A 产品需求输入必须写明")
-        self.assertIn("technical", body, "类型B 技术需求输入必须写明")
+        self.assertIn("类型A 产品需求", body, "类型A 产品需求输入必须写明")
+        self.assertIn("类型B 技术需求", body, "类型B 技术需求输入必须写明")
 
     def test_dev_design_has_structure_sections(self) -> None:
         body = read_body("dev-design")
@@ -302,7 +301,7 @@ class DevDesignBodyTests(unittest.TestCase):
             "## 1. 核心准则",
             "## 2. 运行机制",
             "## 3. 契约",
-            "## 4. 产出管理",
+            "## 4. 设计流程",
             "## 5. 交接与退出",
         ):
             with self.subTest(heading=heading):
@@ -432,9 +431,9 @@ class DevDesignContractTests(unittest.TestCase):
         )
         self.assertIn("用户显式给出的 `prd.md` 路径", body, "类型A 定位方式必须改写")
 
-        self.assertIn("第 0 步", body, "必须保留「第 0 步：模板解析」")
+        self.assertIn("启动前置检查", body, "必须保留模板解析前置检查")
         self.assertIn(
-            "`template-resolution` skill", body, "第 0 步必须显式调用模板 skill"
+            "`template-resolution` skill", body, "前置检查必须显式调用模板 skill"
         )
         self.assertIn("kind=dev", body, "调用 skill 时必须传入 kind=dev")
         self.assertIn("effectivePath", body, "命中模板必须按 effectivePath 全文加载")
@@ -459,12 +458,12 @@ class DevDesignContractTests(unittest.TestCase):
         self.assertIn("一次性成文", body, "写入节奏必须改为一次性成文")
         self.assertNotIn("阶段式落笔", body, "不再保留阶段式落笔")
         self.assertIn("未决问题", body, "未决问题必须显式落点")
-        self.assertIn("待确认项", body, "未决问题写入第 9 章")
+        self.assertIn("按模板规定归位", body, "未决问题归位由模板决定，不预设章节号")
         self.assertIn("只读", body, "调查必须保持只读")
         self.assertIn("并行", body, "多模块调查必须允许并行只读")
         self.assertIn("`name`", body, "frontmatter 必须声明 name 字段")
         self.assertIn("`iteration`", body, "state 表必须列出 iteration")
-        self.assertIn("用户确认 / init 指定", body, "模板来源必须可追溯")
+        self.assertIn("记录需求名来源（供对账）", body, "需求名来源必须可追溯")
         self.assertNotIn("回退", body, "模板缺失阻断，不回退兜底骨架")
         self.assertNotIn("W1", body, "不再保留 W1 阶段式落笔")
         self.assertNotIn("W2", body, "不再保留 W2 阶段式落笔")

@@ -2,7 +2,7 @@
 name: frontend
 version: 2.0
 applicable: 页面与交互改造
-summary: 10 章前端设计结构
+summary: 8 章前端设计结构
 schema: dev-design/v1
 ---
 

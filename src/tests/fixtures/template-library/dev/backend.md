@@ -2,7 +2,7 @@
 name: backend
 version: 2.0
 applicable: 服务端与数据处理改造
-summary: 10 章后端设计结构
+summary: 8 章后端设计结构
 schema: dev-design/v1
 ---
 
