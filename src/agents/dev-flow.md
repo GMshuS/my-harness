@@ -50,9 +50,9 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 > 本步骤的操作 = 定位目录 + 读 frontmatter 键值。
 
 1. **定位 `$DOC_PATH`**：从 `dev-design.md` 反推；目录唯一来源为 dev-design / init 已建立的目录
-   - 上下文给出需求名 → `zmcpz-harness component "<需求名>"` 合法化 → `$DOC_PATH = zmcpz-harness/<合法名>/`
+   - 上下文给出需求名 → `zmcpz-harness component "<需求名>"` 合法化 → `$DOC_PATH = .zmcpz-harness/<合法名>/`
    - 上下文给出 `dev-design.md` 路径 → 以其父目录为 `$DOC_PATH`
-   - 都未给出 → 列出 `zmcpz-harness/` 下已有需求目录并询问用户确认
+   - 都未给出 → 列出 `.zmcpz-harness/` 下已有需求目录并询问用户确认
    - `$DOC_PATH` 或 `$DOC_PATH/dev-design.md` 不存在 → **阻断**：「设计产物不存在。请先完成 dev-design，人工确认后再启动 dev-flow」
 2. **校验设计已确认**：读 `$DOC_PATH/dev-design.md` frontmatter 的 `status`
    - `status: 已确认` → 通过

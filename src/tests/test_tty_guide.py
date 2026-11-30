@@ -199,7 +199,7 @@ class TemplateGuideTests(unittest.TestCase):
                         {"name": "backend", "version": "2.0", "path": "/t/b.md"}
                     ],
                 },
-                "project": str(self.workspace / "zmcpz-harness"),
+                "project": str(self.workspace / ".zmcpz-harness"),
             },
         )
 

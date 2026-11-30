@@ -1,4 +1,4 @@
-# 项目级知识来源：由 zmcpz-harness init 播种为 <项目>/zmcpz-harness/config.yaml（入库共享）。
+# 项目级知识来源：由 zmcpz-harness init 播种为 <项目>/.zmcpz-harness/config.yaml（入库共享）。
 # 这里只写团队共享信息（id / repository / entry / version）；本机路径统一放进
 # config.local.yaml（由 `zmcpz-harness config link` 写入），不进入共享文件。
 # 播种值保持为空列表：来源因项目而异，无法猜测；按下面注释的形状补齐后再跑 doctor 校验。

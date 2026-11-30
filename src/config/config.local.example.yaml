@@ -1,4 +1,4 @@
-# 个人本机路径：由 zmcpz-harness init 播种为 <项目>/zmcpz-harness/config.local.yaml（不入库）。
+# 个人本机路径：由 zmcpz-harness init 播种为 <项目>/.zmcpz-harness/config.local.yaml（不入库）。
 # 只能按 id 覆盖已在 config.yaml 声明的知识来源路径，不得改动 entry / version 等共享强制项。
 # 推荐用 `zmcpz-harness config link` 写入；手工补时把下面注释块粘到上面并填值。
 version: 1

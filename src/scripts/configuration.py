@@ -2,7 +2,7 @@
 
 调用：由 ``harness.py`` 的 ``config resolve`` / ``config link`` 调用；init 与
       doctor 复用同一实现。
-输入：``<工作区>/zmcpz-harness/`` 下的 schema.yaml、config.yaml、config.local.yaml，
+输入：``<工作区>/.zmcpz-harness/`` 下的 schema.yaml、config.yaml、config.local.yaml，
       以及发布包的 ``config/schema.json``（JSON Schema，按 ``$defs`` 逐文件校验）。
 输出：``resolve(workspace)`` 返回
       ``{config, effectiveParams, fieldSources, configDigest}``；
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 # validate / _agent_parsable）。installation 同样下沉到 doctor 相关函数，
 # 避免经它间接引入依赖 PyYAML 的 assemble。
 
-PROJECT_DIR_NAME = "zmcpz-harness"
+PROJECT_DIR_NAME = ".zmcpz-harness"
 CONFIG_NAME = "config.yaml"
 LOCAL_NAME = "config.local.yaml"
 DECLARATION_NAME = "schema.yaml"
@@ -133,7 +133,7 @@ def project_dir(workspace: Path | str) -> Path:
         workspace: 项目工作区路径。
 
     Returns:
-        ``<工作区>/zmcpz-harness`` 的绝对路径（不校验存在性）。
+        ``<工作区>/.zmcpz-harness`` 的绝对路径（不校验存在性）。
     """
     return Path(workspace).resolve() / PROJECT_DIR_NAME
 
@@ -418,7 +418,7 @@ def link(
            不静默删除用户的个人配置。
 
     Args:
-        workspace: 项目工作区路径（提供 ``zmcpz-harness/`` 配置）。
+        workspace: 项目工作区路径（提供 ``.zmcpz-harness/`` 配置）。
         force: 按 ``config.yaml`` 声明的 ``localPath`` 补齐，不进入询问。
         dry_run: 只计算写入计划，不落盘。
         interactive: 是否进入询问；为 None 时按 TTY 与渲染模式自动判定。
@@ -940,7 +940,7 @@ def doctor(
     因为 OpenCode V2 会把子目录路径当作嵌套 agent ID。
 
     Args:
-        workspace: 项目工作区路径（提供 ``zmcpz-harness/`` 配置）。
+        workspace: 项目工作区路径（提供 ``.zmcpz-harness/`` 配置）。
         base: 用户级基地目录；为空时取 ``installation.base_dir()``（可被环境变量注入）。
         schema_document: JSON Schema 文件路径；为空时取发布包 ``config/schema.json``。
 

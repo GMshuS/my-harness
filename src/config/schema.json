@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:zmcpz-harness:config-schema",
   "title": "zmcpz-harness 项目四配置",
-  "description": "校验 <项目>/zmcpz-harness/ 下的 schema.yaml、config.yaml、config.local.yaml。configuration.py 按 $defs 逐文件引用（$ref: #/$defs/<名>），不整体校验。相对路径以声明它的配置文件所在目录解析（该校验只管形状，不管可达性）。",
+  "description": "校验 <项目>/.zmcpz-harness/ 下的 schema.yaml、config.yaml、config.local.yaml。configuration.py 按 $defs 逐文件引用（$ref: #/$defs/<名>），不整体校验。相对路径以声明它的配置文件所在目录解析（该校验只管形状，不管可达性）。",
   "$defs": {
     "nonEmptyString": {
       "type": "string",

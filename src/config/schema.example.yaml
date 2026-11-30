@@ -1,4 +1,4 @@
-# 项目级声明样例：由 zmcpz-harness init 播种为 <项目>/zmcpz-harness/schema.yaml（入库共享）。
+# 项目级声明样例：由 zmcpz-harness init 播种为 <项目>/.zmcpz-harness/schema.yaml（入库共享）。
 # 形状由 config/schema.json 的 $defs/schemaFile 片段约束；改这里即改项目口径，不改代码。
 version: 1
 

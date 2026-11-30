@@ -28,7 +28,7 @@ SOURCE_PROJECT = "project"
 SOURCE_GLOBAL = "global"
 SOURCE_NONE = "none"
 
-PROJECT_DIR_NAME = "zmcpz-harness"
+PROJECT_DIR_NAME = ".zmcpz-harness"
 SCHEMA_TARGET = "schema.yaml"
 
 TEMPLATES_HEADER = re.compile(r"^(?P<indent>[ \t]*)templates:[ \t]*$")

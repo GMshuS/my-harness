@@ -275,12 +275,12 @@ class ConfigurationDeclarationTests(unittest.TestCase):
         self.workspace = Path(self._temp.name)
         (self.workspace / configuration.PROJECT_DIR_NAME).mkdir()
 
-    def test_project_dir_is_zmcpz_harness(self) -> None:
-        self.assertEqual(configuration.PROJECT_DIR_NAME, "zmcpz-harness")
+    def test_project_dir_is_dot_zmcpz_harness(self) -> None:
+        self.assertEqual(configuration.PROJECT_DIR_NAME, ".zmcpz-harness")
         self.assertEqual(
             configuration.project_dir(self.workspace),
-            (self.workspace / "zmcpz-harness").resolve(),
-            "项目配置目录必须落在 <工作区>/zmcpz-harness/",
+            (self.workspace / ".zmcpz-harness").resolve(),
+            "项目配置目录必须落在 <工作区>/.zmcpz-harness/",
         )
 
     def test_load_declaration_absent_returns_empty(self) -> None:
@@ -292,7 +292,7 @@ class ConfigurationDeclarationTests(unittest.TestCase):
         )
 
     def test_load_declaration_returns_validated_content(self) -> None:
-        path = self.workspace / "zmcpz-harness" / configuration.DECLARATION_NAME
+        path = self.workspace / ".zmcpz-harness" / configuration.DECLARATION_NAME
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(textwrap.dedent(DECLARATION_TEXT).lstrip(), encoding="utf-8")
 
@@ -305,7 +305,7 @@ class ConfigurationDeclarationTests(unittest.TestCase):
         )
 
     def test_invalid_declaration_blocks(self) -> None:
-        path = self.workspace / "zmcpz-harness" / configuration.DECLARATION_NAME
+        path = self.workspace / ".zmcpz-harness" / configuration.DECLARATION_NAME
         path.write_text("version: 2\n", encoding="utf-8")
         with self.assertRaises(Blocked) as context:
             configuration.load_declaration(self.workspace)
