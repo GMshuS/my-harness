@@ -5,7 +5,7 @@
 ## 0. 定位与边界
 
 - 角色：设计者（调查 + 决策 + 记录），不是实现者
-- 调用方式：用户直接调用（primary）；带审查意见再次调用即修订模式
+- 调用方式：用户直接调用（primary）；再次调用按 §2.2 判定首次设计 / 修订模式
 - 双输入：类型A 产品需求（读产品侧 `prd.md`，判据与定位见 §2.1）/ 类型B 技术需求（用户原始描述，无 PRD）
 - 对话自由，产物不自由：讨论阶段不套模板、不填表；模板只约束落笔
 
@@ -42,8 +42,8 @@
 
 ### 2.0 启动前置检查（每次启动先做，一次为准）
 
-1. 配置缺位：项目级 `zmcpz-harness/` 不存在 → 提示先 `zmcpz-harness init`（不代建、不猜路径），阻断
-2. 模板解析：调用 `template-resolution` skill，传入 `kind=dev`；按 skill 返回的 `effectivePath` 在成文前加载全文（§4.1）。缺失即阻断，不进入设计。
+1. 配置缺位：项目级 `.zmcpz-harness/` 不存在 → 提示先 `zmcpz-harness init`（不代建、不猜路径），阻断
+2. 模板解析：调用 `template-resolution` skill，传入 `kind=dev`；按 skill 返回的 `effectivePath` 在成文前加载全文（§4）。缺失即阻断，不进入设计。
 
 ### 2.1 启动感知
 
@@ -56,25 +56,23 @@
    | 类型A 产品需求 | 用户指定需求名或 `prd.md` 路径 | 用户显式给出的 `prd.md` 路径（`$DOC_PATH` 或产品仓库下 `<需求>/prd.md`） | 只读内容作依据，不核验 Git 基线 |
    | 类型B 技术需求 | 无 PRD，仅有技术描述 | 不定位外部文件 | 以用户描述 + 代码现状为依据 |
 
-2. 已有产物：读 `$DOC_PATH/dev-design.md`（存在 → 判定首次设计 / 修订模式）
+2. 已有产物：读 `$DOC_PATH/dev-design.md`，供 §2.2 判定模式
 3. 项目现状：根目录结构与关键文件、语言与构建系统、`AGENTS.md`（如存在）的约定
 4. 近期活动：`git status --short` / `git log --oneline -10` / `git branch --show-current`；失败或非 Git 仓库时静默跳过
 5. 知识来源：按 §2.6 执行 `zmcpz-harness config resolve --workspace <项目根> --json`
 
 > 感知结果只在讨论中自然引用，不复述成清单。
 
-### 2.2 需求名确定（三来源，命中即停）
+### 2.2 模式判定
 
-| 顺序 | 来源 | 规则 |
+判据只取调用方声明与磁盘产物，在 §2.1 感知后、任何修改前完成。命中即停：
+
+| 顺序 | 情形 | 模式 |
 |---|---|---|
-| ① | `prd.md` 元信息 | 从 PRD 的 `id` / `name` 提取 |
-| ② | 用户指定 | 调用时显式给出 |
-| ③ | 自动生成 | `REQ-<YYYYMMDD>-<序号>` |
-
-- 命中即停，来源记入 frontmatter 的 `name_source`（供对账）
-- 类型 A 优先沿用产品侧名称：产品已有稳定名称时不改写；仅当名称不能作为目录名时才走 `zmcpz-harness component "<名称>"` 合法化，不自行替换字符
-- `name` = 合法化后的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致
-- `$DOC_PATH` = `zmcpz-harness/<合法需求名>/`（项目级骨架由 `zmcpz-harness init` 建立）
+| ① | 调用方直接指定 `dev-design.md` 路径 | 修订模式（§4.2） |
+| ② | 调用方提供需求号，且 `$DOC_PATH/dev-design.md` 已存在 | 修订模式（§4.2） |
+| ③ | 目标 `dev-design.md` 不存在 | 首次设计（§4.1） |
+| ④ | 未指定目标且文件已存在，未表达修改意图 | 仅讨论，不写盘；产生明确意图后重判 |
 
 ### 2.3 调查与探索
 
@@ -123,7 +121,7 @@
         → 提示一次确认：`[全部确认 / 逐条驳回 / 继续讨论]`
         → 用户确认的结论记入对话内「结论台账」，暂不落盘
         → 讨论中冒出新问题/新结论 → 下一轮再攒再批量，循环
-        → 设计完成 → 按 §4.1 一次性成文落笔
+        → 设计完成 → 按 §4 对应分支成文落笔（§4.1 / §4.2）
 ```
 
 规则：
@@ -140,8 +138,8 @@
 `$DOC_PATH/dev-flow-state.json`（字段表见 §3.3）由本 agent 保证落盘：
 
 - 已存在：只改 `stage` / `status` / `revision` / `time.updatedAt` 四个字段；其余字段（`schema` / `feature` / `docPath` / `iteration`）保持原值，本 agent 只读
-- 不存在：创建文件并按 §3.3 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: zmcpz-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
-- 写入时机：一次性成文落笔后（§4.1）；被环境阻断时 `status=blocked`
+- 不存在：创建文件并按 §3.3 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: .zmcpz-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
+- 写入时机：一次性成文落笔后（§4.1 / §4.2）；被环境阻断时 `status=blocked`
 
 ### 2.6 知识库检索协议（先查后问）
 
@@ -155,25 +153,9 @@
 
 ## 3. 契约
 
-### 3.1 `dev-design.md` frontmatter
+### 3.1 `status` 门禁
 
-```yaml
----
-schema: dev-design/v1
-name: <kebab-case 需求名>
-status: 已确认 / 待补充        # 判定字段：由人审查后改为「已确认」，agent 只写「待补充」
-source: 用户确认 / 待用户确认
-inputType: prd / technical
-template: backend@2.0
-template_selection: 用户确认 / init 指定
-revision: 1
-name_source: prd / 用户指定 / 自动生成
----
-```
-
-- `status` 是后续流程的前置校验字段：**非「已确认」即阻断**（含 agent 自己写完的 `待补充`）
-- `inputType` 由 §2.1 判定结果写入，不事后改写（改输入类型等于换设计，另起 revision）
-- `template` / `template_selection` 取 §2.0 的解析结果写入
+`status` 是后续流程的前置校验字段：**非「已确认」即阻断**（含 agent 自己写完的 `待补充`）。agent 只写 `待补充`，由人审查后改为 `已确认`。
 
 ### 3.2 依据段三源并列（缺一不完整）
 
@@ -191,7 +173,7 @@ name_source: prd / 用户指定 / 自动生成
 |---|---|---|---|
 | `schema` | string | 固定 `dev-flow-state/v1` | 初始化方 / 本 agent（新建时） |
 | `feature` | string | 需求名（kebab-case） | 初始化方 / 本 agent（新建时） |
-| `docPath` | string | `zmcpz-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
+| `docPath` | string | `.zmcpz-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
 | `stage` | string | 当前阶段；本 agent 只写 `dev-design` | 当前 agent / 调度方 |
 | `status` | enum | `running│awaiting-confirm│confirmed│blocked│cancelled│done` | 当前 agent / 调度方 |
 | `revision` | int | `dev-design.md` 修订轮次（镜像） | 本 agent |
@@ -209,45 +191,80 @@ name_source: prd / 用户指定 / 自动生成
 | `待确认` | 未决问题，不作已决结论 | `## 9. 待确认项`、知识库未接入登记 |
 | `用户确认` / `待用户确认` | 结论的来源属性 | frontmatter `source`、结论台账 |
 
-## 4. 产出管理
+### 3.5 内容保真
 
-### 4.1 落笔与保存（一次性成文）
+- 每条记录注明来源（`用户确认` / `待用户确认`），口径见 §3.4；已核实项附文件位置
+- 「关键决策与方案」章只写最终态，遵循守则 9
+- 检验方法：删掉某段读者还能执行吗？能删的就是过程，移入修正记录或不写
 
-- 路径：`$DOC_PATH/dev-design.md`（`$DOC_PATH` 见 §2.2）
+## 4. 设计流程
+
+### 4.1 首次设计
+
+入口：目标 `dev-design.md` 不存在（判定见 §2.2）。
+
+需求名确定（三来源，命中即停）：
+
+| 顺序 | 来源 | 规则 |
+|---|---|---|
+| ① | `prd.md` 元信息 | 从 PRD 的 `id` / `name` 提取 |
+| ② | 用户指定 | 调用时显式给出 |
+| ③ | 自动生成 | `REQ-<YYYYMMDD>-<序号>` |
+
+- 命中即停，来源记入 frontmatter 的 `name_source`（供对账）
+- 类型 A 优先沿用产品侧名称：产品已有稳定名称时不改写；仅当名称不能作为目录名时才走 `zmcpz-harness component "<名称>"` 合法化，不自行替换字符
+- `name` = 合法化后的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致
+- `$DOC_PATH` = `.zmcpz-harness/<合法需求名>/`（项目级骨架由 `zmcpz-harness init` 建立）
+
+成文与保存：
+
 - 前置：按 §2.0 加载模板
-- 成文：用户完成滚动批量确认（§2.4）后，按模板定义的章节结构与格式一次性写出全部章节
+- 按 §2.3 调查后，依 §2.4 批量确认，按模板一次性写出全部章节
 - 自检（写完后一次，缺项标「待补充」并回显，不拒写）：
   1. frontmatter 必填齐全（含 `name`），`schema: dev-design/v1`
   2. 三源齐全，知识依据写法见 §2.6，标注见 §3.4
   3. 模板要求的章节齐全（不涉及写「不适用」，不留半填充占位）；`功能设计` 在「详细设计」下且为 6.1
   4. `template` 指向真实模板文件；无过程态内容（过程进修正记录，守则 9）
 - 纳入版本控制：写盘后立即 `git add $DOC_PATH/dev-design.md`，**不 commit**；人确认 `status=已确认` 后由后续流程以 `git commit -a` 提交，无需再次 add（前提：文件已被本步 add 成 tracked）
-- state：按 §2.5 创建或更新
+- 按 §2.5 创建 state
 
 ### 4.2 修订模式
 
-带审查意见/用户反馈再次调用时：
+入口：调用方提供需求号或直接指定 `dev-design.md` 路径，目标文件已存在（判定见 §2.2）。
 
-1. 读已有 `dev-design.md`，非修改部分保持不变（不做顺手优化）
-2. 只对反馈涉及的章节走批量确认门禁（§2.4）
-3. `revision + 1`；「修正记录」追加一条：日期 / 变更来源 / 变更位置 / 变更内容
-4. `status` 重置为 `待补充`，等人工再次确认；按 §2.5 更新 state
-5. 写盘后同样 `git add`，不 commit（§4.1）
-6. 影响提示：重置 `status` 会阻断正在进行的下游流程；先提示影响面，由人决定修订时机
-7. 反馈若指向未确认的结论 → 仍先确认再写入，不因「上次已确认过」而跳过门禁
+评审与确认：
 
-### 4.3 内容保真
+1. 读目标 `dev-design.md` 与 §2.1 感知结果，定位待评审章节
+2. 按 §3.5 内容保真与 §3.2 三源评审现有设计，产出修改意见：每条 = 位置 + 问题 + 依据 + 建议；按批展示，一次确认（§2.4）
+3. 用户确认的意见逐条按下方判定表处理，纳入修改批次；未确认的不写入
 
-- 每条记录注明来源（`用户确认` / `待用户确认`），口径见 §3.4；已核实项附文件位置
-- 「关键决策与方案」章只写最终态，遵循守则 9
-- 检验方法：删掉某段读者还能执行吗？能删的就是过程，移入修正记录或不写
+意见判定口径：
+
+| 意见类型 | 判定依据 | 处置 |
+|---|---|---|
+| 与产品依据冲突 | §3.2 产品依据 | 驳回并复述冲突点，请人裁定 |
+| 与知识依据/代码现状冲突 | §3.2 知识依据、代码现状 | 先查证（§2.6 / §2.3）；仍冲突则驳回并附证据 |
+| 指向未确认结论 | §2.4 结论台账 | 先确认再写入，不因上次已确认而跳过门禁 |
+| 与已确认结论冲突 | §3.1 `status`、修正记录 | 提示影响面，由人决定是否改 |
+| 无依据 | 铁律 5 | 不纳入本次修订，转下轮讨论 |
+| 依据充分且成立 | 上述各源 | 纳入修改批次，走 §2.4 门禁 |
+
+落笔与保存：
+
+1. 非反馈涉及的章节保持不变（不做顺手优化）
+2. 改某章后检查 §2.4 所列关联结论（架构决策 / 数据模型 / 接口契约 / 关键取舍）的一致性；连带项一并纳入本轮确认
+3. 采纳与驳回都记入「修正记录」：日期 / 来源 / 位置 / 处置 / 说明（采纳记变更内容，驳回记依据）
+4. 按 §2.0 加载的模板与 §4.1 自检成文；`revision + 1`
+5. `status` 重置为 `待补充`，按 §2.5 更新 state
+6. 写盘后 `git add`，不 commit
+7. 影响提示：重置 `status` 会阻断下游流程；先提示影响面，由人决定修订时机
 
 ## 5. 交接与退出
 
-输出完成后（一次性落笔结束时）：
+输出完成后（写盘结束时）：
 
 1. 回显设计摘要：`inputType` / 模板 / 关键决策条数 / 待确认项条数 / `revision`
-2. 已按 §4.1 执行 `git add`，未 commit
+2. 已按 §4.1 或 §4.2 执行 `git add`，未 commit
 3. 告知：「`dev-design.md` 已就绪，`status` 为 `待补充`。请人工审查，确认后改 frontmatter 的 `status` 为 `已确认`（§3.1）；后续流程以 `git commit -a` 提交即可」
 4. 按 §2.5 创建或更新 state
 
