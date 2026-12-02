@@ -52,7 +52,7 @@ TOOL_ONLY_TOKENS = ("codex", "claude-code", "permissionMode", "effort", "TOML")
 L1_HEADING = "## L1 统一准则（唯一真相源）"
 L2_HEADING = "## L2 产出契约（源文件结构）"
 L3_HEADING = "## L3 流程"
-STEP0_HEADING = "### 步骤 0：对象与动作判定"
+STEP0_HEADING = "### 对象与动作判定"
 CREATE_HEADING = "### 创建流程"
 REVIEW_HEADING = "### 审查修改流程"
 CHECK_HEADING = "### 自检与错误契约"
@@ -198,7 +198,7 @@ class L2ContractAndDecisionTests(unittest.TestCase):
                 self.assertIn(row, step0, "判定表缺行：" + feature)
         self.assertIn("反问", step0, "模糊输入必须反问")
         self.assertIn("不猜", step0, "判不出不得猜测")
-        for token in ("function author(input)", "resolve(input)", "ask_user", "RULES_9"):
+        for token in ("function author(input)", "resolve(input)", "ask_user", "RULES_10"):
             with self.subTest(token=token):
                 self.assertIn(token, step0, "判定伪代码必须给出：" + token)
 
@@ -225,7 +225,7 @@ class CreateFlowTests(unittest.TestCase):
 class ReviewFlowTests(unittest.TestCase):
     """任务D-1：审查只读、逐条比对并产出问题清单与修改稿。"""
 
-    def test_review_flow_compares_nine_rules_and_lists_issues(self) -> None:
+    def test_review_flow_compares_ten_rules_and_lists_issues(self) -> None:
         text = read_skill()
         flow = section_between(text, REVIEW_HEADING, CHECK_HEADING)
         self.assertTrue(flow, "必须存在审查修改流程章节")
@@ -233,7 +233,7 @@ class ReviewFlowTests(unittest.TestCase):
             "不可读",
             "报输入错误并终止",
             "只读",
-            "L1 九条",
+            "L1 10 条",
             "问题清单",
             "修改稿",
             "取值段修改稿",

@@ -138,7 +138,7 @@
 `$DOC_PATH/dev-flow-state.json`（字段表见 §3.2）由本 agent 保证落盘：
 
 - 已存在：只改 `stage` / `status` / `revision` / `time.updatedAt` 四个字段；其余字段（`schema` / `feature` / `docPath` / `iteration`）保持原值，本 agent 只读
-- 不存在：创建文件并按 §3.2 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: zmcpz-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
+- 不存在：创建文件并按 §3.2 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: .zmcpz-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
 - 写入时机：一次性成文落笔后（§4.1 / §4.2）；被环境阻断时 `status=blocked`
 
 ### 2.6 知识库检索协议（先查后问）
@@ -163,7 +163,7 @@
 |---|---|---|---|
 | `schema` | string | 固定 `dev-flow-state/v1` | 初始化方 / 本 agent（新建时） |
 | `feature` | string | 需求名（kebab-case） | 初始化方 / 本 agent（新建时） |
-| `docPath` | string | `zmcpz-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
+| `docPath` | string | `.zmcpz-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
 | `stage` | string | 当前阶段；本 agent 只写 `dev-design` | 当前 agent / 调度方 |
 | `status` | enum | `running│awaiting-confirm│confirmed│blocked│cancelled│done` | 当前 agent / 调度方 |
 | `revision` | int | `dev-design.md` 修订轮次（镜像） | 本 agent |
@@ -203,7 +203,7 @@
 - 命中即停，记录需求名来源（供对账）
 - 类型 A 优先沿用产品侧名称：产品已有稳定名称时不改写；仅当名称不能作为目录名时才走 `zmcpz-harness component "<名称>"` 合法化，不自行替换字符
 - `name` = 合法化后的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致
-- `$DOC_PATH` = `zmcpz-harness/<合法需求名>/`（项目级骨架由 `zmcpz-harness init` 建立）
+- `$DOC_PATH` = `.zmcpz-harness/<合法需求名>/`（项目级骨架由 `zmcpz-harness init` 建立）
 
 成文与保存：
 

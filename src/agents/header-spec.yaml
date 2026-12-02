@@ -120,6 +120,11 @@ agents:
       skill: false
     permission:
       level: docs_only
+      edit:
+        "*": deny
+        "**/.zmcpz-harness/**": allow
+      bash:
+        "*": allow
 
   # 编码角色：按 dev-design.md 方案与 dev-plan.md 任务编写代码、自检并产出成果报告。
   dev-code:

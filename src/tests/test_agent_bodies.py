@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -222,6 +223,15 @@ class WorkflowAgentBaselineTests(unittest.TestCase):
                     LEGACY_DIR_TOKEN,
                     read_body(name),
                     "内部实现目录为 scripts/，正文不得残留历史实现目录写法",
+                )
+
+    def test_agent_bodies_do_not_hardcode_undotted_harness_dir(self) -> None:
+        for path in sorted(AGENTS_DIR.glob("*.md")):
+            with self.subTest(agent=path.stem):
+                self.assertEqual(
+                    re.findall(r"(?<![.\w])zmcpz-harness/", path.read_text(encoding="utf-8")),
+                    [],
+                    "agent 正文不得把产物目录写成无点的 zmcpz-harness/",
                 )
 
     def test_level_bodies_use_dev_flow_state(self) -> None:
