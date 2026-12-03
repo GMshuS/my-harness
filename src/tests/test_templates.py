@@ -223,22 +223,60 @@ class DevTemplateTests(unittest.TestCase):
 
         backend_h3 = set(section_titles(self.bodies["backend"], "###"))
         frontend_h3 = set(section_titles(self.bodies["frontend"], "###"))
-        self.assertIn("数据模型与接口契约", backend_h3)
-        self.assertIn("并发与一致性", backend_h3)
-        self.assertIn("组件与状态设计", frontend_h3)
-        self.assertIn("交互状态机", frontend_h3)
-        self.assertEqual(backend_h3 & {"组件与状态设计", "交互状态机"}, set())
-        self.assertEqual(frontend_h3 & {"数据模型与接口契约", "并发与一致性"}, set())
+        self.assertTrue(
+            {"接口设计", "数据模型", "功能设计", "并发与一致性"} <= backend_h3
+        )
+        self.assertTrue(
+            {"UI设计", "功能设计", "依赖接口与数据契约"} <= frontend_h3
+        )
+        self.assertEqual(
+            backend_h3 & {"UI设计", "依赖接口与数据契约"}, set()
+        )
+        self.assertEqual(frontend_h3 & {"接口设计", "数据模型", "并发与一致性"}, set())
+
+        self.assertEqual(
+            h3_of(self.bodies["backend"], "总体设计")[:4],
+            [
+                "3.1 技术选型与整体方案",
+                "3.2 架构分层与服务边界",
+                "3.3 主链路流程",
+                "3.4 模块与文件结构",
+            ],
+        )
+        self.assertEqual(
+            h3_of(self.bodies["backend"], "详细设计"),
+            [
+                "4.1 接口设计",
+                "4.2 数据模型",
+                "4.3 功能设计",
+                "4.4 并发与一致性",
+            ],
+        )
+        self.assertEqual(
+            h3_of(self.bodies["frontend"], "总体设计")[:4],
+            [
+                "3.1 技术选型与整体方案",
+                "3.2 页面与组件结构",
+                "3.3 主链路流程",
+                "3.4 模块与文件结构",
+            ],
+        )
+        self.assertEqual(
+            h3_of(self.bodies["frontend"], "详细设计"),
+            ["4.1 UI设计", "4.2 功能设计", "4.3 依赖接口与数据契约"],
+        )
 
     def test_function_design_is_h3_under_detailed_design(self) -> None:
         for name, body in self.bodies.items():
             with self.subTest(template=name):
                 detailed = h3_of(body, "详细设计")
                 self.assertTrue(detailed, name + " 的详细设计必须有 H3 子章节")
-                self.assertTrue(
-                    detailed[0].startswith("4.1"), "功能设计必须是详细设计下的 4.1"
-                )
-                self.assertIn("功能设计", detailed[0])
+                self.assertIn("功能设计", section_titles(body, "###"))
+                expected_first = "接口设计" if name == "backend" else "UI设计"
+                expected_position = 2 if name == "backend" else 1
+                self.assertTrue(detailed[0].startswith("4.1"))
+                self.assertIn(expected_first, detailed[0])
+                self.assertTrue(detailed[expected_position].endswith("功能设计"))
                 h2 = section_titles(body, "##")
                 self.assertNotIn("功能设计", h2, "功能设计不得是并列 H2")
 
