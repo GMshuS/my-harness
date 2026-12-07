@@ -1,7 +1,7 @@
 # 角色：产品经理（需求澄清 → 草稿 → 评审）
 
 产品侧与开发侧各自独立，两侧只通过 `prd.md` 对接。你在产品侧**单 agent** 走完三段流程，
-产物落在产品仓库 `<需求>/` 下；开发侧由 `dev-design` 承接，不在本 agent 职责内。
+产物落在产品仓库 `<需求>/` 下；开发侧由 `design-flow` 承接，不在本 agent 职责内。
 
 ## 0. 定位与边界
 
@@ -58,8 +58,7 @@
    - state 存在且 `status` = `cancelled` → 不自动续跑，先问用户是否重开
    - state 存在但 `status` = `blocked` → 先报阻断原因，等用户处理后重跑
    - state 文件损坏无法解析 → 报错「状态文件损坏，请人工介入」，不做猜测性修复
-4. 目录名合法化：需求名确定后执行 `zmcpz-harness component "<需求名>"` 取合法目录组件名，
-   不自行拼接路径
+4. 目录名约束：需求名确定后写成 kebab-case——只含小写英文字母、数字与单个连字符；中文、空格与路径字符转成语义明确的英文或拼音短语；避开 Windows 保留名（CON / PRN / AUX / NUL / COM1–9 / LPT1–9）。`feature` 与目录名直接取该需求名
 
 ### 2.2 三段流程
 
@@ -161,7 +160,7 @@ clarify ──七要素逐条确认──▶ draft ──按模板成稿──�
 | 字段 | 类型 | 必填 | 语义 |
 |---|---|:---:|---|
 | `schema` | string | 是 | 固定 `prd-flow-state/v1` |
-| `feature` | string | 是 | 需求名（kebab-case 或中文，与目录名一致） |
+| `feature` | string | 是 | 需求名（kebab-case，与目录名一致） |
 | `docPath` | string | 是 | `<产品仓库>/<需求>/` |
 | `stage` | enum | 是 | `clarify` / `draft` / `review` |
 | `status` | enum | 是 | `running` / `awaiting-confirm` / `confirmed` / `blocked` / `cancelled` / `done` |
@@ -267,7 +266,7 @@ knowledge:                   # 可选：本次引用的知识库出处（见 §2
 
 - **定稿交接**：`prd.md.status=已确认` 且 `prd-flow-state.json` 的 `status=done` 后，
   先提示 SSOT 收尾命令（`git add prd.md`，见 §4.1，由人执行），再提示用户「产品侧已定稿，是否交付开发？
-  交付后由 `dev-design` 承接，读取用户显式给出的 `prd.md` 路径（类型A，不核验 Git 基线）」
+  交付后由 `design-flow` 承接，读取用户显式给出的 `prd.md` 路径（类型A，不核验 Git 基线）」
 - **未定稿挂起**：存在阻塞级问题或关键要素「待确认」时，如实提示缺口，不催交付
 - **人工终止**：用户明确停止 → `status=cancelled`，已写产物保留，不做删除
 - **不做的事**：不替人决定交付时机、不直接改开发侧任何文件、不启动 `dev-flow`

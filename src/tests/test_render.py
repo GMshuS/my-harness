@@ -78,14 +78,14 @@ class RenderTests(unittest.TestCase):
 
     def test_non_tty_always_single_line_json(self) -> None:
         output = render.render_result(
-            "component",
+            "install",
             "passed",
             [],
-            {"component": "需求_A"},
+            DATA,
             stream=FakeStream(False),  # type: ignore[arg-type]
         )
         self.assertEqual(len(output.splitlines()), 1)
-        self.assertEqual(json.loads(output)["data"]["component"], "需求_A")
+        self.assertEqual(json.loads(output)["operation"], "install")
 
     def test_verbose_expands_file_details(self) -> None:
         stream: TextIO = FakeStream(True)  # type: ignore[assignment]
@@ -139,14 +139,14 @@ class HarnessRenderTests(unittest.TestCase):
         return buffer.getvalue()
 
     def test_tty_main_summary_and_json_flag(self) -> None:
-        summary = self.run_main("component", "需求 A/B", tty=True)
-        self.assertIn("✔ component 完成", summary)
-        forced = self.run_main("component", "需求 A/B", "--json", tty=True)
+        summary = self.run_main("templates", "--kind", "test", tty=True)
+        self.assertIn("✔ templates 完成", summary)
+        forced = self.run_main("templates", "--kind", "test", "--json", tty=True)
         payload = json.loads(forced)
-        self.assertEqual(payload["data"]["component"], "需求 A_B")
+        self.assertEqual(payload["data"]["kind"], "test")
 
     def test_non_tty_main_keeps_json_contract(self) -> None:
-        output = self.run_main("component", "需求 A/B", tty=False)
+        output = self.run_main("templates", "--kind", "test", tty=False)
         payload = json.loads(output)
         self.assertEqual(payload["schemaVersion"], 1)
         self.assertEqual(payload["reasonCodes"], [])

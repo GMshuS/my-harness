@@ -1,7 +1,7 @@
 """命令行统一入口：把用户命令分派给确定性辅助模块，不调用模型、不推进业务流程。
 
 调用：``harness <子命令> [参数]``，或 ``python -X utf8 scripts/harness.py <子命令> [参数]``；
-无子命令或 ``--help`` 时打印总帮助。子命令包括 component/install/update/uninstall/
+无子命令或 ``--help`` 时打印总帮助。子命令包括 install/update/uninstall/
 rollback/init/templates/config/doctor，各自有独立 ``--help``。
 输入：命令行参数与操作涉及的文件；第三方依赖由基地 .venv 提供。
 输出：stdout 为 ``{"schemaVersion":1,"operation":...,"status":...,
@@ -18,9 +18,7 @@ from __future__ import annotations
 import argparse
 import copy
 import os
-import re
 import sys
-import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -38,12 +36,6 @@ EXIT_DECISION = 3
 STATUS_PASSED = "passed"
 STATUS_BLOCKED = "blocked"
 STATUS_INCOMPLETE = "incomplete"
-
-MAX_COMPONENT_LENGTH = 100
-INVALID_COMPONENT_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-RESERVED_WINDOWS_NAMES = re.compile(
-    r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.IGNORECASE
-)
 
 # 业务依赖由 .venv 的 site-packages 提供；不再注入 _vendor（D12/D13）。
 # scripts 仍需入栈，确保内部模块以短名导入优先于第三方同名模块。
@@ -82,47 +74,6 @@ class ProtocolParser(argparse.ArgumentParser):
             Blocked: 恒定抛出，交由 main 转成结构化结果。
         """
         raise Blocked("invalid_arguments: " + message)
-
-
-def component(value: str) -> str:
-    """把需求名合法化为可用的目录组件名。
-
-    Args:
-        value: 原始需求名（可含中文、空格、路径分隔符）。
-
-    Returns:
-        合法化后的目录组件名，非法字符替换为下划线，保留中文。
-
-    Raises:
-        Blocked: 合法化后为空，或结果仍为 ``.`` / ``..``。
-    """
-    normalized = unicodedata.normalize("NFC", value)
-    normalized = INVALID_COMPONENT_CHARS.sub("_", normalized).rstrip(". ")
-    if not normalized or normalized in (".", ".."):
-        raise Blocked("invalid_component")
-    if RESERVED_WINDOWS_NAMES.match(normalized):
-        normalized = "_" + normalized
-    normalized = normalized[:MAX_COMPONENT_LENGTH].rstrip(". ")
-    if not normalized:
-        raise Blocked("invalid_component")
-    return normalized
-
-
-def handle_component(args: argparse.Namespace) -> dict[str, object]:
-    """执行 component 操作：只读地合法化需求名。
-
-    Args:
-        args: 已解析的命令行参数。
-
-    Returns:
-        ``{"component": <合法化后的目录名>}``。
-
-    Raises:
-        Blocked: 缺少需求名参数。
-    """
-    if not args.argument:
-        raise Blocked("component_argument_required")
-    return {"component": component(args.argument)}
 
 
 Handler = Callable[[argparse.Namespace], dict[str, object]]
@@ -394,7 +345,6 @@ def handle_doctor(args: argparse.Namespace) -> dict[str, object]:
 
 # 命令分派表：一个操作对应一个 handler；新增命令只需在此登记并实现 handler。
 HANDLERS: dict[str, Handler] = {
-    "component": handle_component,
     "install": handle_install,
     "update": handle_update,
     "uninstall": handle_uninstall,
@@ -414,12 +364,6 @@ CONFIG_OPERATIONS: tuple[str, ...] = ("resolve", "link")
 # 每个子命令帮助按 openspec 的「调用形态 / 输入 / 输出 / 退出码」四段式组织。
 # 元组依次为：一句话摘要、调用、输入、输出。
 SUBCOMMAND_HELP: dict[str, tuple[str, str, str, str]] = {
-    "component": (
-        "把需求名合法化为目录组件名",
-        "component <需求名>",
-        "需求名，可含中文、空格与路径分隔符。",
-        "data.component 为合法化后的目录名。",
-    ),
     "install": (
         "安装发布包到基地并组装到目标工具",
         "install [--tools 名称[,名称...]] [--agent 名称|前缀*] [--package 路径] "
@@ -533,16 +477,6 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="子命令",
         title="可用子命令",
         description="省略子命令时打印本帮助并以 0 退出",
-    )
-
-    component_parser = subparsers.add_parser(
-        "component",
-        help=SUBCOMMAND_HELP["component"][0],
-        description=_subcommand_description("component"),
-        parents=[child_common],
-    )
-    component_parser.add_argument(
-        "argument", nargs="?", help="需求名（缺省由 handler 报 component_argument_required）"
     )
 
     for name in ("install", "update"):

@@ -14,7 +14,7 @@ SRC_DIR = Path(__file__).resolve().parents[1]
 HEADER_SPEC_PATH = SRC_DIR / "agents" / "header-spec.yaml"
 EXPECTED_AGENTS = {
     "prd-flow",
-    "dev-design",
+    "design-flow",
     "dev-flow",
     "dev-plan",
     "dev-code",

@@ -243,7 +243,7 @@ class MapRoleTests(unittest.TestCase):
 
     def test_permission_rules_fall_back_to_level_map_per_group(self) -> None:
         manifest = self.v2_manifest()
-        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-design"))
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "design-flow"))
         role["permission"] = {"level": "docs_only", "edit": {}, "bash": {}}
 
         result = adapters.map_role(manifest, role)
@@ -264,7 +264,7 @@ class MapRoleTests(unittest.TestCase):
 
     def test_permission_rules_fallback_fills_only_missing_group(self) -> None:
         manifest = self.v2_manifest()
-        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-design"))
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "design-flow"))
         role["permission"] = {
             "level": "docs_only",
             "edit": {"**/design.md": "allow"},

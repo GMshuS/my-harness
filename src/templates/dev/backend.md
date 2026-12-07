@@ -18,7 +18,7 @@ schema: dev-design/v1
 | 字段 | 必填 | 约束 |
 |---|:---:|---|
 | `schema` | 是 | 固定 `dev-design/v1` |
-| `name` | 是 | kebab-case 需求名，与 `$DOC_PATH` 目录名一致；供流程对账 |
+| `name` | 是 | `<YYYYMMDD>-req-<基础名>` 形式的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致；供流程对账 |
 | `status` | 是 | `已确认` / `待补充`；判定字段，由人审查后改 `已确认`，agent 只写 `待补充` |
 | `source` | 是 | `用户确认` / `待用户确认` |
 | `inputType` | 是 | `prd` / `technical`；由启动判定写入，不事后改写 |
@@ -30,7 +30,7 @@ schema: dev-design/v1
 ```yaml
 ---
 schema: dev-design/v1
-name: order-export
+name: <YYYYMMDD>-req-order-export
 status: 待补充
 source: 待用户确认
 inputType: prd
@@ -187,7 +187,7 @@ name_source: 用户指定
   不是并列 H2；顺序为 4.1 / 4.2 / 4.3 / 4.4，`功能设计` 引用 §4.1 / §4.2 / §4.4 的定义而不重述（DRY）。
 - 表达约定：§3.2 用 ASCII 架构图、§3.3 用 ASCII 流程图、功能设计用流程图或伪代码、决策用伪代码；不抄真实源码（搬运实现不算设计）。
 - 本模板按后端改造场景收紧章节：`## 3.` / `## 4.` / `## 6.` 不可整章省略。
-- 本模板只定义结构；设计纪律（只设计不实现、按轮批量确认、知识依据必带版本等）由 `dev-design`
+- 本模板只定义结构；设计纪律（只设计不实现、按轮批量确认、知识依据必带版本等）由 `design-flow`
   正文统一约束，本文件不重复。
 
 ### 成文后自检

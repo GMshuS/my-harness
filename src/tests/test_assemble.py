@@ -137,13 +137,13 @@ class AssembleBaselineTests(unittest.TestCase):
 
     def test_codex_maps_temperature_to_effort_band(self) -> None:
         low = tomllib.loads(self.product("codex")["content"])
-        medium = tomllib.loads(self.product("codex", "dev-design")["content"])
+        medium = tomllib.loads(self.product("codex", "design-flow")["content"])
 
         self.assertEqual(
             low["model_reasoning_effort"], "low", "dev-code 温度 0.3 落 low 档"
         )
         self.assertEqual(
-            medium["model_reasoning_effort"], "medium", "dev-design 温度 0.5 落 medium 档"
+            medium["model_reasoning_effort"], "medium", "design-flow 温度 0.5 落 medium 档"
         )
         self.assertEqual(low["sandbox_mode"], "workspace-write", "权限级别降级为 sandbox_mode")
 

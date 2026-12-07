@@ -1,4 +1,4 @@
-"""入口体系与命令协议用例：入口三件套布局、component 协议、退出码与目录守卫。"""
+"""入口体系与命令协议用例：入口三件套布局、命令协议、退出码与目录守卫。"""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ LEGACY_DIR_TOKEN = "l" + "ib/"
 LEGACY_DIR_NAME = "l" + "ib"
 SKIPPED_DIR_NAMES = {"_vendor", "__pycache__"}
 SUBCOMMANDS = (
-    "component",
     "install",
     "update",
     "uninstall",
@@ -99,28 +98,6 @@ class HarnessProtocolTests(unittest.TestCase):
             check=False,
         )
 
-    def test_component_command_returns_json_and_exit_0(self) -> None:
-        completed = self.run_harness("component", "需求 A/B")
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        payload = json.loads(completed.stdout)
-        self.assertEqual(payload["schemaVersion"], 1)
-        self.assertEqual(payload["operation"], "component")
-        self.assertEqual(payload["status"], "passed")
-        self.assertEqual(payload["reasonCodes"], [])
-        self.assertEqual(payload["data"]["component"], "需求 A_B")
-
-    def test_component_command_normalizes_windows_reserved_name(self) -> None:
-        completed = self.run_harness("component", "con.txt")
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["data"]["component"], "_con.txt")
-
-    def test_invalid_component_returns_blocked_exit_2(self) -> None:
-        completed = self.run_harness("component", "..")
-        self.assertEqual(completed.returncode, 2, completed.stderr)
-        payload = json.loads(completed.stdout)
-        self.assertEqual(payload["status"], "blocked")
-        self.assertEqual(payload["reasonCodes"], ["invalid_component"])
-
     def test_unknown_operation_returns_blocked_exit_2(self) -> None:
         completed = self.run_harness("no-such-operation")
         self.assertEqual(completed.returncode, 2, completed.stderr)
@@ -138,7 +115,7 @@ class HarnessProtocolTests(unittest.TestCase):
         self.assertTrue(payload["reasonCodes"][0].startswith("operation_unavailable"))
 
     def test_invalid_arguments_return_blocked_json(self) -> None:
-        completed = self.run_harness("component", "x", "--no-such-flag")
+        completed = self.run_harness("templates", "--kind", "test", "--no-such-flag")
         self.assertEqual(completed.returncode, 2, completed.stderr)
         payload = json.loads(completed.stdout)
         self.assertEqual(payload["status"], "blocked")
@@ -190,18 +167,22 @@ class CliSubcommandTests(unittest.TestCase):
 
     def test_global_arguments_after_subcommand_are_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            completed = self.run_cli("component", "需求 A/B", "--workspace", temp)
+            completed = self.run_cli(
+                "templates", "--kind", "test", "--workspace", temp
+            )
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["data"]["component"], "需求 A_B")
+        payload = json.loads(completed.stdout)
+        self.assertEqual(payload["operation"], "templates")
+        self.assertEqual(payload["data"]["kind"], "test")
 
     def test_global_arguments_before_subcommand_are_not_overridden(self) -> None:
         # 全局参数写在子命令前时，子命令缺省不得冲掉已解析值（M-001）。
         with tempfile.TemporaryDirectory() as temp:
-            completed = self.run_cli("--workspace", temp, "component", "需求 A/B")
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertEqual(
-                json.loads(completed.stdout)["data"]["component"], "需求 A_B"
+            completed = self.run_cli(
+                "--workspace", temp, "templates", "--kind", "test"
             )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(json.loads(completed.stdout)["data"]["kind"], "test")
 
     def test_json_before_subcommand_forces_json_mode_in_tty(self) -> None:
         # TTY 场景下 --json 前置必须强制 JSON，不得退化为 human 摘要（M-001）。
@@ -209,7 +190,7 @@ class CliSubcommandTests(unittest.TestCase):
         import render
 
         parser = harness.build_parser()
-        args = parser.parse_args(["--json", "component", "x"])
+        args = parser.parse_args(["--json", "templates", "--kind", "test"])
         self.assertTrue(args.json)
         mode = render.MODE_JSON if args.json else render.MODE_AUTO
         self.assertEqual(render.resolve_mode(mode, tty=True, env={}), render.MODE_JSON)
@@ -219,7 +200,9 @@ class CliSubcommandTests(unittest.TestCase):
         import harness
 
         parser = harness.build_parser()
-        args = parser.parse_args(["--log-level", "debug", "component", "x"])
+        args = parser.parse_args(
+            ["--log-level", "debug", "templates", "--kind", "test"]
+        )
         self.assertEqual(args.log_level, "debug")
 
     def test_unknown_subcommand_returns_blocked_json(self) -> None:

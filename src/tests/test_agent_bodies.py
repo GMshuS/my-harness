@@ -1,7 +1,7 @@
 """agent 正文用例：纯 MD 无 frontmatter、契约命名、双读、阶段与产物版本化。
 
 本文件由多个正文任务共用：批次2 覆盖 dev-code / dev-code-review / dev-bugfix 三份，
-批次3 在同一文件追加 prd-flow / dev-design / dev-flow / dev-plan 四份。
+批次3 在同一文件追加 prd-flow / design-flow / dev-flow / dev-plan 四份。
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ class DeveloperAgentContractTests(unittest.TestCase):
 
     def test_code_agent_checks_design_conflict_before_coding(self) -> None:
         code = read_body("dev-code")
-        self.assertIn("设计需修订", code, "计划与设计冲突时必须回退 dev-design，不自行改方案")
+        self.assertIn("设计需修订", code, "计划与设计冲突时必须回退 design-flow，不自行改方案")
 
     def test_review_agent_declares_three_state_conclusion(self) -> None:
         review = read_body("dev-code-review")
@@ -175,7 +175,7 @@ class DeveloperAgentContractTests(unittest.TestCase):
         )
 
 
-LEVEL_BODIES = ("prd-flow", "dev-design", "dev-flow", "dev-plan")
+LEVEL_BODIES = ("prd-flow", "design-flow", "dev-flow", "dev-plan")
 PRD_STAGES = ("clarify", "draft", "review")
 PRD_STATE_FIELDS = (
     "schema",
@@ -235,7 +235,7 @@ class WorkflowAgentBaselineTests(unittest.TestCase):
                 )
 
     def test_level_bodies_use_dev_flow_state(self) -> None:
-        for name in ("dev-design", "dev-flow"):
+        for name in ("design-flow", "dev-flow"):
             with self.subTest(agent=name):
                 body = read_body(name)
                 self.assertIn("dev-flow-state.json", body)
@@ -280,11 +280,11 @@ class PrdFlowBodyTests(unittest.TestCase):
         self.assertIn("不冒充独立审查者", body, "AI 不得冒充审查者给通过与否")
 
 
-class DevDesignBodyTests(unittest.TestCase):
-    """dev-design：写入决策门禁、三源依据、铁律与状态判定字段。"""
+class DesignFlowBodyTests(unittest.TestCase):
+    """design-flow：写入决策门禁、三源依据、铁律与状态判定字段。"""
 
-    def test_dev_design_requires_write_gate_and_three_source_basis(self) -> None:
-        body = read_body("dev-design")
+    def test_design_flow_requires_write_gate_and_three_source_basis(self) -> None:
+        body = read_body("design-flow")
 
         self.assertIn("滚动批量确认门禁", body, "必须声明滚动批量确认门禁（人确认才落盘）")
         self.assertIn("无人确认不写入", body, "门禁必须写进铁律")
@@ -304,8 +304,8 @@ class DevDesignBodyTests(unittest.TestCase):
         self.assertIn("类型A 产品需求", body, "类型A 产品需求输入必须写明")
         self.assertIn("类型B 技术需求", body, "类型B 技术需求输入必须写明")
 
-    def test_dev_design_has_structure_sections(self) -> None:
-        body = read_body("dev-design")
+    def test_design_flow_has_structure_sections(self) -> None:
+        body = read_body("design-flow")
         for heading in (
             "## 0. 定位与边界",
             "## 1. 核心准则",
@@ -384,7 +384,7 @@ class DevPlanBodyTests(unittest.TestCase):
 
         self.assertIn("不重写技术选型", body, "计划只做设计 → 任务的翻译")
         self.assertIn("dev-design.md", body, "设计输入必须双读其一")
-        self.assertIn("设计需修订", body, "发现设计问题必须回退 dev-design，不自行改")
+        self.assertIn("设计需修订", body, "发现设计问题必须回退 design-flow，不自行改")
         self.assertIn("dev-plan.md", body, "产物名为 dev-plan.md")
 
     def test_dev_plan_return_summary_drops_design_fields(self) -> None:
@@ -430,11 +430,11 @@ class PrdFlowContractTests(unittest.TestCase):
         )
 
 
-class DevDesignContractTests(unittest.TestCase):
-    """dev-design：去掉 productSources，第 0 步调用模板 skill，SSOT 只 git add。"""
+class DesignFlowContractTests(unittest.TestCase):
+    """design-flow：去掉 productSources，第 0 步调用模板 skill，SSOT 只 git add。"""
 
     def test_no_product_sources_and_step_zero_template(self) -> None:
-        body = read_body("dev-design")
+        body = read_body("design-flow")
 
         self.assertNotIn(
             "productSources", body, "产品依据改为用户显式给出的 prd.md 路径"
@@ -460,8 +460,8 @@ class DevDesignContractTests(unittest.TestCase):
         )
         self.assertIn("不 commit", body, "不自动提交")
 
-    def test_dev_design_explore_layer_and_one_shot_write(self) -> None:
-        body = read_body("dev-design")
+    def test_design_flow_explore_layer_and_one_shot_write(self) -> None:
+        body = read_body("design-flow")
 
         self.assertIn("对话自由，产物不自由", body, "讨论阶段不得被模板约束")
         self.assertIn("滚动批量确认", body, "确认机制必须改为按轮批量")
@@ -478,8 +478,15 @@ class DevDesignContractTests(unittest.TestCase):
         self.assertNotIn("W1", body, "不再保留 W1 阶段式落笔")
         self.assertNotIn("W2", body, "不再保留 W2 阶段式落笔")
 
-    def test_dev_design_does_not_name_downstream_agents(self) -> None:
-        body = read_body("dev-design")
+    def test_design_flow_uses_dated_req_name_format(self) -> None:
+        body = read_body("design-flow")
+
+        self.assertIn("<YYYYMMDD>-req-<基础名>", body, "三来源必须统一加日期前缀")
+        self.assertIn("三来源统一套用名称格式", body, "名称格式必须对所有来源生效")
+        self.assertNotIn("REQ-<YYYYMMDD>-<序号>", body, "旧自动编号格式必须移除")
+
+    def test_design_flow_does_not_name_downstream_agents(self) -> None:
+        body = read_body("design-flow")
 
         for name in ("dev-plan", "dev-code", "dev-code-review", "dev-bugfix"):
             with self.subTest(agent=name):

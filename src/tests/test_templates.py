@@ -299,6 +299,7 @@ class DevTemplateTests(unittest.TestCase):
                     "name_source",
                 ):
                     self.assertIn("`" + field + "`", text)
+                self.assertIn("<YYYYMMDD>-req-", text, "需求名须使用日期前缀格式")
                 self.assertIn(name + "@", text, "template 字段须指向本模板文件")
                 for selection in ("用户确认", "init 指定"):
                     self.assertIn(

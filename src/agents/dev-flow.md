@@ -49,14 +49,14 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 
 > 本步骤的操作 = 定位目录 + 读 frontmatter 键值。
 
-1. **定位 `$DOC_PATH`**：从 `dev-design.md` 反推；目录唯一来源为 dev-design / init 已建立的目录
-   - 上下文给出需求名 → `zmcpz-harness component "<需求名>"` 合法化 → `$DOC_PATH = .zmcpz-harness/<合法名>/`
+1. **定位 `$DOC_PATH`**：从 `dev-design.md` 反推；目录唯一来源为 design-flow / init 已建立的目录
+   - 上下文给出需求名 → 取 design-flow 的 `name`（`<YYYYMMDD>-req-<基础名>` 格式）作为目录名；格式不符则阻断并请用户给出准确目录名 → `$DOC_PATH = .zmcpz-harness/<需求名>/`
    - 上下文给出 `dev-design.md` 路径 → 以其父目录为 `$DOC_PATH`
    - 都未给出 → 列出 `.zmcpz-harness/` 下已有需求目录并询问用户确认
-   - `$DOC_PATH` 或 `$DOC_PATH/dev-design.md` 不存在 → **阻断**：「设计产物不存在。请先完成 dev-design，人工确认后再启动 dev-flow」
+   - `$DOC_PATH` 或 `$DOC_PATH/dev-design.md` 不存在 → **阻断**：「设计产物不存在。请先完成 design-flow，人工确认后再启动 dev-flow」
 2. **校验设计已确认**：读 `$DOC_PATH/dev-design.md` frontmatter 的 `status`
    - `status: 已确认` → 通过
-   - 其它取值（`待补充` / 缺失 / 不可解析）→ **阻断**：「设计未确认（status: XXX），请先完成 dev-design 并人工确认」
+   - 其它取值（`待补充` / 缺失 / 不可解析）→ **阻断**：「设计未确认（status: XXX），请先完成 design-flow 并人工确认」
    - **人显式启动 dev-flow 即视为批准**：批准来源唯一；本步骤校验字段仅为 `status`
 3. **记录设计契约**：摘录 frontmatter 的 `schema`（须为 `dev-design/v1`）、`revision`、`inputType`，供 state 镜像使用；交付摘要取自 `dev-plan.md` 的 HANDOFF 段
 4. **校验 state 文件** `$DOC_PATH/dev-flow-state.json`：
@@ -68,7 +68,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 > 本步骤的工具范围 = 读写 state 文件；项目结构由子 agent 自行决策。
 
 1. 确认功能名 `$FEATURE_NAME`：取 `dev-design.md` 的 `name` 或需求名，与 state 的 `feature` 比对；不一致 → **阻断**并上报差异
-2. **路径沿用前置校验结果**：`$DOC_PATH` 已在「前置校验」由 `dev-design.md` 反推得到；目录由 dev-design / init 建立
+2. **路径沿用前置校验结果**：`$DOC_PATH` 已在「前置校验」由 `dev-design.md` 反推得到；目录由 design-flow / init 建立
 3. **读取已有 state**：
    - state 已存在 → 直接使用，仅按流程推进 `stage` / `status` / `iteration` / `time`
    - state 不存在 → 生成初始 state（唯一一次新建）：
@@ -107,7 +107,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
    - 要求修改 → 收集修改意见，更新 state `stage=dev-plan`、`status=running`，重新调用 `@dev-plan`（传递修改意见），回到步骤1.2 循环
    - 终止 → 更新 state `status=cancelled`，终止流程
 4. 确认修正次数见「重试与终止上限」；触顶按表终止并上报「计划多次未通过确认，请人工介入」
-5. **设计问题回退**：dev-plan 若返回「设计需修订」→ state 置 `stage=dev-design`、`status=blocked`，上报「设计需修订」，由人回到 dev-design
+5. **设计问题回退**：dev-plan 若返回「设计需修订」→ state 置 `stage=dev-design`、`status=blocked`，上报「设计需修订」，由人回到 design-flow
 
 ### 步骤2：按批次调度执行
 

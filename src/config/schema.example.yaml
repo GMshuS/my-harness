@@ -3,7 +3,7 @@
 version: 1
 
 # 模板选择：值为「模板名@版本号」，由 zmcpz-harness init --template-prd/--template-dev 选定。
-# 未选定写 null（无 TTY 不猜），dev-design / prd-flow 读到 null 时必须先要求人选模板。
+# 未选定写 null（无 TTY 不猜），design-flow / prd-flow 读到 null 时必须先要求人选模板。
 templates:
   prd: null
   dev: null

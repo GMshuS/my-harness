@@ -216,8 +216,6 @@ def _data_lines(
     hint = data.get("hint")
     if isinstance(hint, str) and hint:
         lines.append("提示：" + hint)
-    if operation == "component" and "component" in data:
-        lines.append("目录组件：" + _short(data["component"]))
     tools = data.get("tools")
     if tools is not None:
         lines.append("工具：" + str(len(tools)) + "（" + _short(tools) + "）")
