@@ -1,7 +1,7 @@
 """agent 正文用例：纯 MD 无 frontmatter、契约命名、双读、阶段与产物版本化。
 
-本文件由多个正文任务共用：批次2 覆盖 dev-sub-code / dev-sub-code-review / dev-sub-bugfix 三份，
-批次3 在同一文件追加 prd-flow / design-flow / dev-flow / dev-sub-plan 四份。
+本文件由多个正文任务共用：批次2 覆盖 dev-flow-code / dev-flow-code-review / dev-flow-bugfix 三份，
+批次3 在同一文件追加 prd-flow / design-flow / dev-flow / dev-flow-plan 四份。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ SRC_DIR = Path(__file__).resolve().parents[1]
 AGENTS_DIR = SRC_DIR / "agents"
 
 # 本批（任务H-5）交付的三份正文：编码、审查、修复。
-BATCH_BODIES = ("dev-sub-code", "dev-sub-code-review", "dev-sub-bugfix")
+BATCH_BODIES = ("dev-flow-code", "dev-flow-code-review", "dev-flow-bugfix")
 # 旧版产物名，必须在改名后完全消失（dev-plan.md / dev-code.md 已取代）。
 RETIRED_DOC_NAMES = ("$DOC_PATH/plan.md", "$DOC_PATH/code.md", "@dev-review")
 # 分片拼接：本文件自身也不得出现历史实现目录写法（由 test_harness_entry 的目录守卫强制）。
@@ -82,7 +82,7 @@ class AgentBodyBaselineTests(unittest.TestCase):
                     self.assertNotIn(retired, body, "陈旧产物名必须改净")
 
     def test_state_file_is_dev_flow_state(self) -> None:
-        for name in ("dev-sub-code-review", "dev-sub-bugfix"):
+        for name in ("dev-flow-code-review", "dev-flow-bugfix"):
             body = read_body(name)
             with self.subTest(agent=name):
                 self.assertIn(
@@ -141,41 +141,41 @@ class DeveloperAgentContractTests(unittest.TestCase):
                 )
                 self.assertIn("dev-plan.md", body, "必须双读二：dev-plan.md（任务与验收）")
 
-        code = read_body("dev-sub-code")
+        code = read_body("dev-flow-code")
         self.assertIn("$DOC_PATH/dev-code.md", code, "编码报告改名为 dev-code.md")
         self.assertIn("`$DOC_PATH/dev-plan.md`", code, "勾选对象为 dev-plan.md 而非 plan.md")
 
-        review = read_body("dev-sub-code-review")
+        review = read_body("dev-flow-code-review")
         self.assertIn(
             "review-v${ITERATION}.md", review, "审查报告必须版本化为 review-v{N}.md"
         )
         self.assertIn("$DOC_PATH/dev-code.md", review, "审查输入为编码报告 dev-code.md")
         self.assertIn("iteration", review, "版本号取自 dev-flow-state.json 的 iteration")
 
-        bugfix = read_body("dev-sub-bugfix")
+        bugfix = read_body("dev-flow-bugfix")
         self.assertIn(
             "bugfix-v${ITERATION}.md", bugfix, "修复报告必须版本化为 bugfix-v{N}.md"
         )
         self.assertIn("review-v${ITERATION}.md", bugfix, "修复输入为本轮审查报告")
 
     def test_code_agent_checks_design_conflict_before_coding(self) -> None:
-        code = read_body("dev-sub-code")
+        code = read_body("dev-flow-code")
         self.assertIn("设计需修订", code, "计划与设计冲突时必须回退 design-flow，不自行改方案")
 
     def test_review_agent_declares_three_state_conclusion(self) -> None:
-        review = read_body("dev-sub-code-review")
+        review = read_body("dev-flow-code-review")
         for state in ("通过", "不通过", "无法判定"):
             with self.subTest(state=state):
                 self.assertIn(state, review, "审查结论必须保留三态")
 
     def test_bugfix_agent_forbids_root_cause_reanalysis(self) -> None:
-        bugfix = read_body("dev-sub-bugfix")
+        bugfix = read_body("dev-flow-bugfix")
         self.assertIn(
             "根因与修复方案以 `$REVIEW_FILE` 为准", bugfix, "修复只按审查方案执行"
         )
 
 
-LEVEL_BODIES = ("prd-flow", "design-flow", "dev-flow", "dev-sub-plan")
+LEVEL_BODIES = ("prd-flow", "design-flow", "dev-flow", "dev-flow-plan")
 PRD_STAGES = ("clarify", "draft", "review")
 PRD_STATE_FIELDS = (
     "schema",
@@ -340,7 +340,7 @@ class DevFlowBodyTests(unittest.TestCase):
 
         self.assertIn("$DOC_PATH/dev-plan.md", body, "计划产物为 dev-plan.md")
         self.assertIn("$DOC_PATH/dev-code.md", body, "编码产物为 dev-code.md")
-        self.assertIn("@dev-sub-code-review", body, "审查子代理改名为 dev-sub-code-review")
+        self.assertIn("@dev-flow-code-review", body, "审查子代理改名为 dev-flow-code-review")
         self.assertIn("<!-- BATCH_START -->", body, "批次锚点必须保留")
         self.assertIn("是真理来源（SSOT）", body, "SSOT 指向设计，不再指向计划")
 
@@ -359,10 +359,10 @@ class DevFlowBodyTests(unittest.TestCase):
 
 
 class DevPlanBodyTests(unittest.TestCase):
-    """dev-sub-plan：保留批次规则、去掉方案类章节、业务参数运行时读取。"""
+    """dev-flow-plan：保留批次规则、去掉方案类章节、业务参数运行时读取。"""
 
     def test_dev_plan_keeps_batch_rules_and_drops_design_sections(self) -> None:
-        body = read_body("dev-sub-plan")
+        body = read_body("dev-flow-plan")
 
         for rule in (
             "BATCH_MAX_LOC",
@@ -388,7 +388,7 @@ class DevPlanBodyTests(unittest.TestCase):
         self.assertIn("dev-plan.md", body, "产物名为 dev-plan.md")
 
     def test_dev_plan_return_summary_drops_design_fields(self) -> None:
-        body = read_body("dev-sub-plan")
+        body = read_body("dev-flow-plan")
         summary = body.partition("## 返回 dev-flow（调度摘要）")[2]
 
         self.assertTrue(summary, "必须保留返回 dev-flow 的调度摘要段")
@@ -488,7 +488,7 @@ class DesignFlowContractTests(unittest.TestCase):
     def test_design_flow_does_not_name_downstream_agents(self) -> None:
         body = read_body("design-flow")
 
-        for name in ("dev-sub-plan", "dev-sub-code", "dev-sub-code-review", "dev-sub-bugfix"):
+        for name in ("dev-flow-plan", "dev-flow-code", "dev-flow-code-review", "dev-flow-bugfix"):
             with self.subTest(agent=name):
                 self.assertNotIn(
                     name,

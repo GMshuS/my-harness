@@ -210,7 +210,7 @@ class InstallLayoutTests(InstallTestBase):
     def test_install_records_assembly_hashes(self) -> None:
         install_with(self.package)
         manifest = self.manifest()
-        info = manifest["assembly"]["codex"]["dev-sub-code"]
+        info = manifest["assembly"]["codex"]["dev-flow-code"]
         path = Path(info["path"])
         self.assertTrue(path.is_file())
         self.assertEqual(sha(path.read_bytes()), info["hash"])
@@ -262,7 +262,7 @@ class InstallConflictTests(InstallTestBase):
 
     def test_modified_agent_requires_force(self) -> None:
         install_with(self.package, tools=("opencode",))
-        target = discovery_path("opencode", "dev-sub-code", self.home)
+        target = discovery_path("opencode", "dev-flow-code", self.home)
         original = target.read_text(encoding="utf-8")
         target.write_text(original + "\n人工补充\n", encoding="utf-8")
 
@@ -275,9 +275,9 @@ class InstallConflictTests(InstallTestBase):
         self.assertEqual(target.read_text(encoding="utf-8"), original)
 
     def test_unowned_agent_file_is_not_taken_over(self) -> None:
-        directory = discovery_path("opencode", "dev-sub-code", self.home).parent
+        directory = discovery_path("opencode", "dev-flow-code", self.home).parent
         directory.mkdir(parents=True)
-        target = discovery_path("opencode", "dev-sub-code", self.home)
+        target = discovery_path("opencode", "dev-flow-code", self.home)
         target.write_text("用户自建内容\n", encoding="utf-8")
 
         with self.assertRaises(Blocked) as blocked:

@@ -105,8 +105,8 @@ agents:
         "*": allow
 
   # 计划角色：只做「设计 → 可执行任务」的翻译，不重述方案。
-  dev-sub-plan:
-    name: dev-sub-plan
+  dev-flow-plan:
+    name: dev-flow-plan
     description: 将 dev-design 设计翻译为可执行任务与批次分组，产出 dev-plan.md（非 SSOT，不重述方案）
     mode: subagent
     temperature: 0.2
@@ -127,8 +127,8 @@ agents:
         "*": allow
 
   # 编码角色：按 dev-design.md 方案与 dev-plan.md 任务编写代码、自检并产出成果报告。
-  dev-sub-code:
-    name: dev-sub-code
+  dev-flow-code:
+    name: dev-flow-code
     description: 按 dev-design.md 方案与 dev-plan.md 任务编写代码、执行语法级自检并产出编码成果报告
     mode: subagent
     temperature: 0.2
@@ -148,8 +148,8 @@ agents:
         "*": allow
 
   # 审查角色：多维度审查 + 分级问题清单，只写 review 报告。
-  dev-sub-code-review:
-    name: dev-sub-code-review
+  dev-flow-code-review:
+    name: dev-flow-code-review
     description: 代码质量、构建测试、安全与设计一致性审查，产出 review-v{N}.md 分级问题清单
     mode: subagent
     temperature: 0.4
@@ -170,8 +170,8 @@ agents:
         "*": allow
 
   # 修复角色：按审查问题清单最小修复，不改方案、不加功能。
-  dev-sub-bugfix:
-    name: dev-sub-bugfix
+  dev-flow-bugfix:
+    name: dev-flow-bugfix
     description: 按 review 问题清单最小修复缺陷，产出 bugfix-v{N}.md 修复报告
     mode: subagent
     temperature: 0.3

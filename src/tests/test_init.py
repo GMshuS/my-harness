@@ -81,8 +81,8 @@ def mark_installed(home: Path) -> Path:
         "tools": ["opencode"],
         "assembly": {
             "opencode": {
-                "dev-sub-code": {
-                    "path": str(home / ".opencode" / "agents" / "dev-sub-code.md"),
+                "dev-flow-code": {
+                    "path": str(home / ".opencode" / "agents" / "dev-flow-code.md"),
                     "hash": "0" * 64,
                 }
             }

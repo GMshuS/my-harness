@@ -16,10 +16,10 @@ EXPECTED_AGENTS = {
     "prd-flow",
     "design-flow",
     "dev-flow",
-    "dev-sub-plan",
-    "dev-sub-code",
-    "dev-sub-code-review",
-    "dev-sub-bugfix",
+    "dev-flow-plan",
+    "dev-flow-code",
+    "dev-flow-code-review",
+    "dev-flow-bugfix",
     "bugfix-flow",
 }
 ROLE_FIELDS = ("name", "description", "mode", "temperature", "tools", "permission")

@@ -416,7 +416,7 @@ class LegacyManifestMigrationTests(SkillsBase):
         # 旧格式清单需含至少一个 agent 成品，否则 uninstall 视为未安装而阻断。
         agent_path = adapters.discovery_dir(
             adapters.load_manifest("opencode"), "user", self.home
-        ) / "dev-sub-code.md"
+        ) / "dev-flow-code.md"
         agent_path.parent.mkdir(parents=True, exist_ok=True)
         agent_path.write_text("# legacy agent\n", encoding="utf-8")
         doc: dict[str, Any] = {
@@ -424,7 +424,7 @@ class LegacyManifestMigrationTests(SkillsBase):
             "tools": list(LINK_TOOLS),
             "assembly": {
                 "opencode": {
-                    "dev-sub-code": {
+                    "dev-flow-code": {
                         "path": str(agent_path),
                         "hash": sha(agent_path.read_bytes()),
                     }

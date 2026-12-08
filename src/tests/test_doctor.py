@@ -206,7 +206,7 @@ class DoctorIssueTests(DoctorBase):
         manifest = json.loads(
             (self.base / installation.MANIFEST_NAME).read_text(encoding="utf-8")
         )
-        managed = Path(manifest["assembly"]["codex"]["dev-sub-code"]["path"])
+        managed = Path(manifest["assembly"]["codex"]["dev-flow-code"]["path"])
         original = managed.read_text(encoding="utf-8")
         managed.write_text(original + "\n人工改动\n", encoding="utf-8")
 
@@ -246,7 +246,7 @@ class DoctorIssueTests(DoctorBase):
         manifest = json.loads(
             (self.base / installation.MANIFEST_NAME).read_text(encoding="utf-8")
         )
-        path = Path(manifest["assembly"]["codex"]["dev-sub-code"]["path"])
+        path = Path(manifest["assembly"]["codex"]["dev-flow-code"]["path"])
         path.write_text("this is not valid toml = = =", encoding="utf-8")
 
         issues = self.run_doctor()["issues"]
