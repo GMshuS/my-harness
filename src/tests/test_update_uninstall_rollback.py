@@ -52,7 +52,7 @@ def build_package(root: Path, version: str = VERSION_TEXT, marker: str = "") -> 
     (scripts / "harness.py").write_text("# 占位入口\n", encoding="utf-8")
     (package / "VERSION").write_text(version + "\n", encoding="utf-8")
     if marker:
-        body = package / "agents" / "dev-code.md"
+        body = package / "agents" / "dev-sub-code.md"
         text = body.read_text(encoding="utf-8")
         body.write_text(text + "\n" + marker + "\n", encoding="utf-8")
     return package
@@ -150,7 +150,7 @@ class UpdateTests(WriteCommandBase):
         self.assertTrue(result["backup"], "真实 update 必须产生备份")
 
     def test_modified_agent_preserved_without_force(self) -> None:
-        target = discovery_path("opencode", "dev-code", self.home)
+        target = discovery_path("opencode", "dev-sub-code", self.home)
         original = target.read_text(encoding="utf-8")
         target.write_text(original + "\n人工补充\n", encoding="utf-8")
         newer = build_package(self.root / "v2b", version=NEXT_VERSION_TEXT)
@@ -166,7 +166,7 @@ class UpdateTests(WriteCommandBase):
         )
 
     def test_update_with_force_overwrites_modified_agent(self) -> None:
-        target = discovery_path("opencode", "dev-code", self.home)
+        target = discovery_path("opencode", "dev-sub-code", self.home)
         original = target.read_text(encoding="utf-8")
         target.write_text(original + "\n人工补充\n", encoding="utf-8")
         newer = build_package(self.root / "v2c", version=NEXT_VERSION_TEXT)
@@ -235,7 +235,7 @@ class UpdateTests(WriteCommandBase):
         self.assertIsNone(result["backup"])
 
     def test_update_dry_run_with_conflict_still_passes(self) -> None:
-        target = discovery_path("opencode", "dev-code", self.home)
+        target = discovery_path("opencode", "dev-sub-code", self.home)
         text = target.read_text(encoding="utf-8")
         target.write_text(text + "\n人工补充\n", encoding="utf-8")
         newer = build_package(
@@ -254,14 +254,14 @@ class UninstallTests(WriteCommandBase):
     """uninstall：只删归属清单内哈希一致的文件，保留人工改动。"""
 
     def test_uninstall_removes_owned_files_and_manifest(self) -> None:
-        target = discovery_path("codex", "dev-code", self.home)
+        target = discovery_path("codex", "dev-sub-code", self.home)
 
         result = installation.uninstall(installation.UninstallRequest())
 
         self.assertTrue(result["full"])
         self.assertFalse(target.exists())
         self.assertFalse((self.base / installation.MANIFEST_NAME).exists())
-        self.assertIn("codex/dev-code", result["removed"]["agents"])
+        self.assertIn("codex/dev-sub-code", result["removed"]["agents"])
         self.assertEqual(
             result["removed"]["files"],
             [],
@@ -319,7 +319,7 @@ class UninstallTests(WriteCommandBase):
         )
 
     def test_uninstall_preserves_modified_agent(self) -> None:
-        target = discovery_path("codex", "dev-code", self.home)
+        target = discovery_path("codex", "dev-sub-code", self.home)
         text = target.read_text(encoding="utf-8")
         target.write_text(text + "\n人工补充\n", encoding="utf-8")
 
@@ -330,12 +330,12 @@ class UninstallTests(WriteCommandBase):
             for item in result["agents"]
             if item["tool"] == "codex"
         }
-        self.assertEqual(statuses["dev-code"], "preserve")
+        self.assertEqual(statuses["dev-sub-code"], "preserve")
         self.assertIn("人工补充", target.read_text(encoding="utf-8"))
 
     def test_uninstall_selected_tool_only(self) -> None:
-        opencode = discovery_path("opencode", "dev-code", self.home)
-        codex = discovery_path("codex", "dev-code", self.home)
+        opencode = discovery_path("opencode", "dev-sub-code", self.home)
+        codex = discovery_path("codex", "dev-sub-code", self.home)
 
         result = installation.uninstall(installation.UninstallRequest(tools=("codex",)))
 
@@ -345,7 +345,7 @@ class UninstallTests(WriteCommandBase):
         self.assertEqual(self.manifest()["tools"], ["opencode"])
 
     def test_uninstall_dry_run_deletes_nothing(self) -> None:
-        target = discovery_path("codex", "dev-code", self.home)
+        target = discovery_path("codex", "dev-sub-code", self.home)
 
         result = installation.uninstall(installation.UninstallRequest(dry_run=True))
 
@@ -374,7 +374,7 @@ class UninstallTests(WriteCommandBase):
     def test_uninstall_outside_home_agent_path_blocked(self) -> None:
         manifest = self.manifest()
         assembly = manifest["assembly"]
-        assembly["codex"]["dev-code"]["path"] = str(self.root / "outside.md")
+        assembly["codex"]["dev-sub-code"]["path"] = str(self.root / "outside.md")
         (self.base / installation.MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
         )
@@ -387,7 +387,7 @@ class UninstallTests(WriteCommandBase):
     def test_uninstall_relative_agent_path_uses_dedicated_reason(self) -> None:
         manifest = self.manifest()
         assembly = manifest["assembly"]
-        assembly["codex"]["dev-code"]["path"] = "codex/dev-code.toml"
+        assembly["codex"]["dev-sub-code"]["path"] = "codex/dev-sub-code.toml"
         (self.base / installation.MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
         )
@@ -455,7 +455,7 @@ class RollbackTests(WriteCommandBase):
         )
 
     def test_rollback_blocks_on_post_write_concurrent_change(self) -> None:
-        target = discovery_path("codex", "dev-code", self.home)
+        target = discovery_path("codex", "dev-sub-code", self.home)
         text = target.read_text(encoding="utf-8")
         target.write_text(text + "\n人工补充\n", encoding="utf-8")
         backup = self.latest_backup()

@@ -40,7 +40,7 @@ class AdapterMappingTests(unittest.TestCase):
         return adapters.resolve_header(self.manifests[tool], self.header_spec, agent)
 
     def test_codebuddy_omits_temperature_and_reports_downgrade(self) -> None:
-        result = self.map("codebuddy", "dev-code")
+        result = self.map("codebuddy", "dev-sub-code")
 
         self.assertNotIn("temperature", result["fields"], "CodeBuddy 无温度字段，不得写入")
         self.assertNotIn("effort", result["fields"], "CodeBuddy 不用 effort 承载温度")
@@ -52,7 +52,7 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertTrue(omitted[0]["reason"], "省略必须写明原因")
 
     def test_opencode_v2_uses_description_mode_and_permissions_rules(self) -> None:
-        result = self.map("opencode", "dev-code")
+        result = self.map("opencode", "dev-sub-code")
         fields = result["fields"]
 
         self.assertNotIn("name", fields, "V2 agent ID 由文件路径推导，成品不写 name")
@@ -74,8 +74,8 @@ class AdapterMappingTests(unittest.TestCase):
         )
 
     def test_claude_code_maps_temperature_band_to_effort(self) -> None:
-        low = self.map("claude-code", "dev-code")["fields"]
-        medium = self.map("claude-code", "dev-code-review")["fields"]
+        low = self.map("claude-code", "dev-sub-code")["fields"]
+        medium = self.map("claude-code", "dev-sub-code-review")["fields"]
 
         self.assertEqual(low["effort"], "low", "0.3 应落在 low 档")
         self.assertEqual(medium["effort"], "medium", "0.4 应落在 medium 档")
@@ -85,7 +85,7 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertNotIn("Task", low["tools"], "未启用的语义工具不得出现")
 
     def test_codex_maps_permission_and_temperature_but_omits_tools(self) -> None:
-        result = self.map("codex", "dev-bugfix")
+        result = self.map("codex", "dev-sub-bugfix")
         fields = result["fields"]
 
         self.assertEqual(fields["model_reasoning_effort"], "low")
@@ -96,7 +96,7 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertEqual(len(omitted), 1, "省略 tools 必须回报一条降级记录")
 
     def test_only_changed_values_are_reported(self) -> None:
-        result = self.map("opencode", "dev-code")
+        result = self.map("opencode", "dev-sub-code")
         reported = {item["field"] for item in result["downgrades"]}
 
         self.assertNotIn("mode", reported, "主/子语义与原值一致，不算降级")
@@ -115,7 +115,7 @@ class AdapterMappingTests(unittest.TestCase):
                     if field in manifest["field_map"]
                     and manifest["downgrade"].get(field, {}).get("strategy") != "omit"
                 ]
-                fields = self.map(tool, "dev-plan")["fields"]
+                fields = self.map(tool, "dev-sub-plan")["fields"]
                 self.assertEqual(
                     list(fields),
                     expected,
@@ -123,7 +123,7 @@ class AdapterMappingTests(unittest.TestCase):
                 )
 
     def test_fixed_fields_are_not_part_of_role_mapping(self) -> None:
-        fields = self.map("codebuddy", "dev-plan")["fields"]
+        fields = self.map("codebuddy", "dev-sub-plan")["fields"]
         self.assertNotIn("enabled", fields, "工具级固定项由组装层从 fixed 段补齐")
         self.assertTrue(self.manifests["codebuddy"]["fixed"]["enabled"])
 
@@ -143,7 +143,7 @@ class AdapterMappingTests(unittest.TestCase):
 
     def test_role_missing_semantic_field_blocks(self) -> None:
         role = copy.deepcopy(
-            adapters.role_of(self.header_spec, "dev-code")
+            adapters.role_of(self.header_spec, "dev-sub-code")
         )
         role.pop("temperature")
 
@@ -152,7 +152,7 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertIn("adapter_missing_field", str(context.exception))
 
     def test_unknown_mode_value_blocks(self) -> None:
-        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-code"))
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-sub-code"))
         role["mode"] = "primary-like"
 
         with self.assertRaises(Blocked) as context:
@@ -160,7 +160,7 @@ class AdapterMappingTests(unittest.TestCase):
         self.assertIn("adapter_missing_field", str(context.exception))
 
     def test_unknown_permission_level_blocks(self) -> None:
-        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-code"))
+        role = copy.deepcopy(adapters.role_of(self.header_spec, "dev-sub-code"))
         role["permission"] = {"level": "all", "edit": {}, "bash": {}}
 
         with self.assertRaises(Blocked) as context:

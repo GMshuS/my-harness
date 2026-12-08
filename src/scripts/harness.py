@@ -490,7 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--tools", help="目标工具，逗号分隔，如 opencode,codex")
         parser.add_argument(
             "--agent",
-            help="目标 agent 精确名或前缀通配（如 dev-code、dev*）；缺省为全部",
+            help="目标 agent 精确名或前缀通配（如 dev-sub-code、dev*）；缺省为全部",
         )
         parser.add_argument(
             "--force", action="store_true", help="覆盖被人工修改过的受管理文件"

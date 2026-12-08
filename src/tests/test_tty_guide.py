@@ -74,19 +74,19 @@ class TtyGuideTests(unittest.TestCase):
         patched = tty_guide.guide(
             self.make_tools_error(),
             self.args,
-            stdin=TtyStream("codex\ndev-code\n"),
+            stdin=TtyStream("codex\ndev-sub-code\n"),
             stdout=output,
         )
 
         self.assertIsNotNone(patched, "有效输入应返回可重放参数")
         assert patched is not None
         self.assertEqual(patched.tools, "codex")
-        self.assertEqual(patched.agent, "dev-code")
+        self.assertEqual(patched.agent, "dev-sub-code")
         prompt = output.getvalue()
         self.assertIn("目标工具", prompt)
         self.assertIn("agent", prompt)
         lines = [line.strip() for line in prompt.splitlines()]
-        for candidate in ("1. opencode", "2. codex", "5. dev-code"):
+        for candidate in ("1. opencode", "2. codex", "5. dev-sub-code"):
             self.assertEqual(lines.count(candidate), 1, "候选项只应列出一次")
 
     def test_blank_input_selects_all_tools_and_all_agents(self) -> None:
@@ -151,7 +151,7 @@ class TtyGuideTests(unittest.TestCase):
         patched = tty_guide.guide(
             self.make_tools_error(),
             self.args,
-            stdin=TtyStream("bogus\ndev-code\n"),
+            stdin=TtyStream("bogus\ndev-sub-code\n"),
             stdout=TtyStream(),
         )
         self.assertIsNone(patched)

@@ -278,7 +278,7 @@ class SelfCheckTests(unittest.TestCase):
         yaml = load_yaml_module()
         if yaml is not None:
             spec = yaml.safe_load(HEADER_SPEC_PATH.read_text(encoding="utf-8"))
-            role = spec["agents"]["dev-code"]
+            role = spec["agents"]["dev-sub-code"]
             self.assertTrue(
                 set(SEMANTIC_KEYS).issubset(role),
                 "header-spec 角色字段须与 L2 语义键一致",

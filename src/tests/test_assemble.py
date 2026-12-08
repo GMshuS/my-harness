@@ -24,7 +24,7 @@ from common import Blocked
 TOOLS = ("opencode", "codebuddy", "claude-code", "codex")
 TOML_TOOLS = ("codex",)
 MARKDOWN_TOOLS = ("opencode", "codebuddy", "claude-code")
-AGENT = "dev-code"
+AGENT = "dev-sub-code"
 TRIPLE_QUOTES = '"' * 3
 BODY = (
     "# 角色：测试正文\n"
@@ -140,7 +140,7 @@ class AssembleBaselineTests(unittest.TestCase):
         medium = tomllib.loads(self.product("codex", "design-flow")["content"])
 
         self.assertEqual(
-            low["model_reasoning_effort"], "low", "dev-code 温度 0.3 落 low 档"
+            low["model_reasoning_effort"], "low", "dev-sub-code 温度 0.3 落 low 档"
         )
         self.assertEqual(
             medium["model_reasoning_effort"], "medium", "design-flow 温度 0.5 落 medium 档"
@@ -226,9 +226,9 @@ class AssembleWriteTests(unittest.TestCase):
             self.manifests["opencode"],
             self.header_spec,
             home=self.home,
-            agents=["dev-code"],
+            agents=["dev-sub-code"],
         )
-        self.assertEqual([product["agent"] for product in products], ["dev-code"])
+        self.assertEqual([product["agent"] for product in products], ["dev-sub-code"])
 
 
 class AssembleGuardTests(unittest.TestCase):

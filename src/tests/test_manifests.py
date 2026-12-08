@@ -244,7 +244,7 @@ class OpenCodeV2Tests(unittest.TestCase):
         import adapters  # 延迟导入：map_role 复用同一份数据
 
         result = adapters.map_role(
-            self.manifest, adapters.role_of(self.header_spec, "dev-code")
+            self.manifest, adapters.role_of(self.header_spec, "dev-sub-code")
         )
 
         self.assertNotIn("name", result["fields"], "V2 成品不得写 name")

@@ -21,9 +21,9 @@ SRC_DIR = Path(__file__).resolve().parents[1]
 DATA = {
     "version": "0.1.0",
     "tools": ["opencode", "codex"],
-    "agents": [{"tool": "opencode", "agent": "dev-code"}],
+    "agents": [{"tool": "opencode", "agent": "dev-sub-code"}],
     "files": {
-        "write": ["agents/dev-code.md", "VERSION"],
+        "write": ["agents/dev-sub-code.md", "VERSION"],
         "unchanged": ["scripts/harness.py"],
         "remove": [],
         "preserve": [],
@@ -95,8 +95,8 @@ class RenderTests(unittest.TestCase):
         verbose = render.render_result(
             "install", "passed", [], DATA, stream=stream, env={}, verbose=True
         )
-        self.assertNotIn("写入 agents/dev-code.md", plain)
-        self.assertIn("写入 agents/dev-code.md", verbose)
+        self.assertNotIn("写入 agents/dev-sub-code.md", plain)
+        self.assertIn("写入 agents/dev-sub-code.md", verbose)
         self.assertIn("未变 scripts/harness.py", verbose)
 
     def test_blocked_summary_keeps_reason_codes_and_hint(self) -> None:

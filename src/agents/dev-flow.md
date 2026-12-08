@@ -41,7 +41,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 
 | 场景 | 上限 | 触顶动作 |
 |---|---|---|
-| 产物断言 / 批次重试（`@dev-plan` / `@dev-code`） | 重试上限 2 次 | 上报人工 |
+| 产物断言 / 批次重试（`@dev-sub-plan` / `@dev-sub-code`） | 重试上限 2 次 | 上报人工 |
 | `iteration`（修复轮次） | 3（已执行 3 轮修复 / 4 轮审查） | `status=blocked`，上报人工 |
 | 计划确认修正 | 5 轮 | `status=cancelled`，上报人工 |
 
@@ -72,42 +72,42 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 3. **读取已有 state**：
    - state 已存在 → 直接使用，仅按流程推进 `stage` / `status` / `iteration` / `time`
    - state 不存在 → 生成初始 state（唯一一次新建）：
-     `{"schema":"dev-flow-state/v1","feature":…,"docPath":…,"stage":"dev-plan","status":"running","revision":<设计 revision>,"iteration":1,"time":{"createdAt":…,"updatedAt":…,"confirmedAt":<现在>}}`
+     `{"schema":"dev-flow-state/v1","feature":…,"docPath":…,"stage":"dev-sub-plan","status":"running","revision":<设计 revision>,"iteration":1,"time":{"createdAt":…,"updatedAt":…,"confirmedAt":<现在>}}`
    - `time.confirmedAt` 在此刻写入；批准来源见「前置校验」第 2 条（对应 `dev-design.md.status=已确认`）
 4. **崩溃恢复 = 判定字段账本**：按 stage 顺序扫描产物内判定字段，从首个未完成的续跑：
 
    | stage | 产物 | 判定字段 |
    |---|---|---|
    | dev-design | `dev-design.md` | `status` = 已确认 |
-   | dev-plan | `dev-plan.md` | 存在 `<!-- BATCH_START -->` 标记段 + `- [ ]` 复选框 |
-   | dev-code | `dev-plan.md` | `- [x]` / `- [ ]` 复选框 |
-   | dev-code-review | `review-v{N}.md` | 「审查结论」三态 |
-   | dev-bugfix | `bugfix-v{N}.md` | 「修复状态」+ `iteration` |
+   | dev-sub-plan | `dev-plan.md` | 存在 `<!-- BATCH_START -->` 标记段 + `- [ ]` 复选框 |
+   | dev-sub-code | `dev-plan.md` | `- [x]` / `- [ ]` 复选框 |
+   | dev-sub-code-review | `review-v{N}.md` | 「审查结论」三态 |
+   | dev-sub-bugfix | `bugfix-v{N}.md` | 「修复状态」+ `iteration` |
 
    - 恢复时**保留防死循环计数**（取值见「重试与终止上限」）
    - 未提交改动（`git add` 前崩溃）→ 重做该任务，任务名后标 `[待验证]`
    - state 与产物矛盾 → **以产物为准**并阻断，上报矛盾点
 
-### 步骤1：调起计划（`dev-plan`）
+### 步骤1：调起计划（`dev-sub-plan`）
 
 1. 确认输入：`$DOC_PATH/dev-design.md` 已通过前置校验
-2. 调用 `@dev-plan`，prompt 写明：「`$DOC_PATH`：<实际值>；设计输入：`$DOC_PATH/dev-design.md`」
-3. 从 dev-plan 返回摘要确认规划完成
-4. 更新 state：`stage=dev-plan`、`status=awaiting-confirm`
-5. **产物断言**：`$DOC_PATH/dev-plan.md` 必须存在且同时含 `<!-- BATCH_START -->` / `<!-- HANDOFF_START -->` 标记段；不满足 → 按「重试与终止上限」重新调用 `@dev-plan`
+2. 调用 `@dev-sub-plan`，prompt 写明：「`$DOC_PATH`：<实际值>；设计输入：`$DOC_PATH/dev-design.md`」
+3. 从 dev-sub-plan 返回摘要确认规划完成
+4. 更新 state：`stage=dev-sub-plan`、`status=awaiting-confirm`
+5. **产物断言**：`$DOC_PATH/dev-plan.md` 必须存在且同时含 `<!-- BATCH_START -->` / `<!-- HANDOFF_START -->` 标记段；不满足 → 按「重试与终止上限」重新调用 `@dev-sub-plan`
 
 #### 步骤1.2：计划确认
 
-在进入执行前，将 dev-plan 的产出摘要展示给用户确认：
+在进入执行前，将 dev-sub-plan 的产出摘要展示给用户确认：
 
-1. 展示 dev-plan 返回摘要中的关键字段（计划状态 / 批次数 / 任务总数 / 拓扑层数 / 测试档位 / 执行前置与依赖）
+1. 展示 dev-sub-plan 返回摘要中的关键字段（计划状态 / 批次数 / 任务总数 / 拓扑层数 / 测试档位 / 执行前置与依赖）
 2. 提示用户：「以上为执行计划摘要。方案见 `$DOC_PATH/dev-design.md`，任务与批次见 `$DOC_PATH/dev-plan.md`。是否确认？如需调整请说明」
 3. 根据用户反馈：
-   - 确认通过 → 更新 state `stage=dev-code`、`status=running`，进入步骤2
-   - 要求修改 → 收集修改意见，更新 state `stage=dev-plan`、`status=running`，重新调用 `@dev-plan`（传递修改意见），回到步骤1.2 循环
+   - 确认通过 → 更新 state `stage=dev-sub-code`、`status=running`，进入步骤2
+   - 要求修改 → 收集修改意见，更新 state `stage=dev-sub-plan`、`status=running`，重新调用 `@dev-sub-plan`（传递修改意见），回到步骤1.2 循环
    - 终止 → 更新 state `status=cancelled`，终止流程
 4. 确认修正次数见「重试与终止上限」；触顶按表终止并上报「计划多次未通过确认，请人工介入」
-5. **设计问题回退**：dev-plan 若返回「设计需修订」→ state 置 `stage=dev-design`、`status=blocked`，上报「设计需修订」，由人回到 design-flow
+5. **设计问题回退**：dev-sub-plan 若返回「设计需修订」→ state 置 `stage=dev-design`、`status=blocked`，上报「设计需修订」，由人回到 design-flow
 
 ### 步骤2：按批次调度执行
 
@@ -116,21 +116,21 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 1. 读取预计算批次：从 `$DOC_PATH/dev-plan.md` 的 `<!-- BATCH_START -->` / `<!-- BATCH_END -->` 标记段解析批次清单：
    - 每行格式固定为 `批次N: 任务X, 任务Y`
    - 解析方式：冒号前为批次号，冒号后按逗号拆分为任务名列表
-2. 按批次顺序逐个调用 `@dev-code`（传入当前批次号）
-3. 收集跳过任务：从 dev-code 返回摘要中提取 `跳过任务` 列表（格式如 `跳过任务：[任务C-1]`），追加到全局跳过任务集 `$SKIPPED_TASKS`（其处置止于记录）
-4. 批次完成判定（**纯机械 grep**）：dev-code 返回后，仅对 `$DOC_PATH/dev-plan.md` 执行 grep 比对：
+2. 按批次顺序逐个调用 `@dev-sub-code`（传入当前批次号）
+3. 收集跳过任务：从 dev-sub-code 返回摘要中提取 `跳过任务` 列表（格式如 `跳过任务：[任务C-1]`），追加到全局跳过任务集 `$SKIPPED_TASKS`（其处置止于记录）
+4. 批次完成判定（**纯机械 grep**）：dev-sub-code 返回后，仅对 `$DOC_PATH/dev-plan.md` 执行 grep 比对：
    - 排除 `$SKIPPED_TASKS` 后，若本批其余任务复选框全部为 `- [x]` → 本批完成，启动下一批
-   - 仍有 `- [ ]`（排除跳过项后）→ 本批未完成，在同一批内重新调用 dev-code（不计入 iteration；上限见「重试与终止上限」）
+   - 仍有 `- [ ]`（排除跳过项后）→ 本批未完成，在同一批内重新调用 dev-sub-code（不计入 iteration；上限见「重试与终止上限」）
    - dev-flow 的操作止于 grep 比对与重调度
 5. 第二批启动条件 = 第一批全部勾选完成（排除跳过项）
 6. **全量终检**：所有批次执行完毕后，对 `$DOC_PATH/dev-plan.md` 执行全量 grep：
-   - 排除 `$SKIPPED_TASKS` 后 `- [ ]` 数为 0 → 更新 `stage=dev-code-review`、`status=running`，继续步骤3；有跳过任务则写入 `$DOC_PATH/skipped_tasks.txt` 供交付汇总
-   - 仍有 `- [ ]` → 反查任务所属批次名，仅对缺失任务的批次重新调用 `@dev-code`（复用批次完成判定规则，不计迭代；上限见「重试与终止上限」）
+   - 排除 `$SKIPPED_TASKS` 后 `- [ ]` 数为 0 → 更新 `stage=dev-sub-code-review`、`status=running`，继续步骤3；有跳过任务则写入 `$DOC_PATH/skipped_tasks.txt` 供交付汇总
+   - 仍有 `- [ ]` → 反查任务所属批次名，仅对缺失任务的批次重新调用 `@dev-sub-code`（复用批次完成判定规则，不计迭代；上限见「重试与终止上限」）
 
 ### 步骤3：审查与问题修复
 
-1. 审查成果：调用 `@dev-code-review`
-   - 更新 state：`stage=dev-code-review`、`status=running`
+1. 审查成果：调用 `@dev-sub-code-review`
+   - 更新 state：`stage=dev-sub-code-review`、`status=running`
 2. 判断审查结论：从 `$DOC_PATH/review-v{iteration}.md` 提取「审查结论」字段值（三态：`通过` / `不通过` / `无法判定（环境阻断）`）
    - 通过 → 更新 `status=confirmed`，进入步骤4（交付）
    - **无法判定（环境阻断）** → **终止并上报人工**：
@@ -144,8 +144,8 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
         - 上报「多次修复未通过，请人工介入；各轮报告 `$DOC_PATH/review-v*.md`、`bugfix-v*.md` 已保留供排查」
         - 超限统一落 `blocked`，由人决定继续或放弃
      c. 否则：
-        - 调用 `@dev-bugfix`
-        - **iteration += 1**，更新 `stage=dev-code-review`、`status=running`
+        - 调用 `@dev-sub-bugfix`
+        - **iteration += 1**，更新 `stage=dev-sub-code-review`、`status=running`
         - 返回本步骤第 2 条重新提取审查结论
 
 ### 步骤4：交付成果
@@ -165,7 +165,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
    - 档位 = 有框架 → 报告「单元测试：通过 N 项」
    - 档位 = 无框架 → 提示：「⚠️ 本次未执行单元测试（项目无测试框架）。建议安装后在 `dev-plan.md`「测试策略」段登记命令后重跑：<安装指导原文>」
 4. 完成交付
-   - 以原子方式更新 state：`status=done`（`stage` 保持最后阶段 `dev-code-review`）
+   - 以原子方式更新 state：`status=done`（`stage` 保持最后阶段 `dev-sub-code-review`）
    - 汇总交付最终成果，并列出 `$DOC_PATH/skipped_tasks.txt` 中的跳过任务（如有）
 
 ## 状态文件生命周期
@@ -174,20 +174,20 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 
 | 时机 | `stage` | `status` |
 |---|---|---|
-| 前置校验通过 | `dev-plan` | `running` |
-| 计划产物就绪 | `dev-plan` | `awaiting-confirm` |
-| 计划确认通过 | `dev-code` | `running` |
-| 计划要求修改（回计划修订） | `dev-plan` | `running` |
+| 前置校验通过 | `dev-sub-plan` | `running` |
+| 计划产物就绪 | `dev-sub-plan` | `awaiting-confirm` |
+| 计划确认通过 | `dev-sub-code` | `running` |
+| 计划要求修改（回计划修订） | `dev-sub-plan` | `running` |
 | 计划确认超限 / 用户终止 | 当前 stage | `cancelled` |
-| 批次间推进 | `dev-code` | `running` |
-| 全量终检通过（进入审查） | `dev-code-review` | `running` |
-| 审查通过 | `dev-code-review` | `confirmed` |
-| 审查不通过（进入修复） | `dev-code-review` | `running` |
-| 修复完成（回审查） | `dev-code-review` | `running` |
-| 审查环境阻断 | `dev-code-review` | `blocked` |
-| 修复超限（iteration > 3） | `dev-code-review` | `blocked` |
+| 批次间推进 | `dev-sub-code` | `running` |
+| 全量终检通过（进入审查） | `dev-sub-code-review` | `running` |
+| 审查通过 | `dev-sub-code-review` | `confirmed` |
+| 审查不通过（进入修复） | `dev-sub-code-review` | `running` |
+| 修复完成（回审查） | `dev-sub-code-review` | `running` |
+| 审查环境阻断 | `dev-sub-code-review` | `blocked` |
+| 修复超限（iteration > 3） | `dev-sub-code-review` | `blocked` |
 | 设计需修订（计划阶段发现） | `dev-design` | `blocked` |
-| 交付完成 | `dev-code-review` | `done` |
+| 交付完成 | `dev-sub-code-review` | `done` |
 
 规则：
 
