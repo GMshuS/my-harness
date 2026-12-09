@@ -395,9 +395,10 @@ def install(
 
     Returns:
         安装摘要字典，含 ``version`` / ``tools`` / ``base`` / ``files`` / ``fileCounts`` /
-        ``agents`` / ``skills`` / ``skillsSkipped`` / ``downgrades`` / ``conflicts`` /
-        ``backup`` / ``dryRun`` / ``unchanged``。``files`` 恒为空分节（基地只存状态）。
-        ``skills`` 为已部署的 skill 目录成品，``skillsSkipped`` 为不支持 skill 的工具。
+        ``agents`` / ``skills`` / ``skillsSkipped`` / ``manualSteps`` / ``downgrades`` /
+        ``conflicts`` / ``backup`` / ``dryRun`` / ``unchanged``。``files`` 恒为空分节（基地只存状态）。
+        ``skills`` 为已部署的 skill 目录成品，``skillsSkipped`` 为不支持 skill 的工具；
+        ``manualSteps`` 只提示用户手动启用 manual 插件，不写用户级 settings.json。
 
     Raises:
         Blocked: 源包不完整、工具或 agent 未知或有歧义、清单损坏、维护标记残留、
@@ -1048,6 +1049,19 @@ def _status_counts(items: list[dict[str, str]]) -> dict[str, int]:
     }
 
 
+def _manual_steps(products: list[dict[str, Any]]) -> list[str]:
+    """汇总 manual 插件的手动启用提示（不写用户级 settings.json）。"""
+    steps: list[str] = []
+    for product in products:
+        hint = str(product.get("enabledHint") or "")
+        if not hint:
+            continue
+        step = "在 ~/.codebuddy/settings.json 启用 " + hint
+        if step not in steps:
+            steps.append(step)
+    return steps
+
+
 def _summary(
     version: str,
     tools: Sequence[str],
@@ -1113,6 +1127,7 @@ def _summary(
             for item in (plan.get("skillProducts") or [])
         ],
         "skillsSkipped": [dict(item) for item in (skills_skipped or [])],
+        "manualSteps": _manual_steps(products),
         "downgrades": downgrades,
         "conflicts": list(plan["conflicts"]),
     }

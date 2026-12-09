@@ -41,6 +41,14 @@ EXTENSIONS = {
 PACKAGE_COPY_DIRS = ("agents", "adapters", "templates")
 AGENT_COUNT = 8
 VERSION_TEXT = "0.1.0"
+_HEADER_SPEC = adapters.load_header_spec()
+DUAL_AGENTS = tuple(
+    name
+    for name, role in _HEADER_SPEC["agents"].items()
+    if role.get("dualRegister") is True
+)
+CODEBUDDY_PRODUCT_COUNT = AGENT_COUNT + len(DUAL_AGENTS) * 3
+ALL_PRODUCT_COUNT = AGENT_COUNT * (len(TOOLS) - 1) + CODEBUDDY_PRODUCT_COUNT
 
 
 def build_package(root: Path, *, with_vendor: bool = False) -> Path:
@@ -151,7 +159,7 @@ class InstallLayoutTests(InstallTestBase):
             "运行依赖已改由 .venv 承载，基地不再写 runtime.local.json",
         )
 
-        # 第三层：四工具发现目录，各 8 份成品。
+        # 第三层：四工具发现目录；CodeBuddy 的 dualRegister 角色额外产出 manual 插件三文件。
         declared = adapters.declared_agents(adapters.load_header_spec())
         self.assertEqual(len(declared), AGENT_COUNT)
         for tool in TOOLS:
@@ -160,7 +168,21 @@ class InstallLayoutTests(InstallTestBase):
                     discovery_path(tool, agent, self.home).is_file(),
                     "缺少成品： " + tool + "/" + agent,
                 )
-        self.assertEqual(len(result["agents"]), AGENT_COUNT * len(TOOLS))
+        self.assertEqual(len(result["agents"]), ALL_PRODUCT_COUNT)
+        for agent in DUAL_AGENTS:
+            plugin = (
+                self.home / ".codebuddy" / "manual-agents" / "plugins" / agent
+            )
+            self.assertTrue((plugin / ".codebuddy-plugin" / "plugin.json").is_file())
+            self.assertTrue((plugin / "settings.json").is_file())
+            self.assertTrue((plugin / "agents" / (agent + ".md")).is_file())
+        self.assertEqual(
+            result["manualSteps"],
+            [
+                "在 ~/.codebuddy/settings.json 启用 " + agent + "@manual-agents"
+                for agent in DUAL_AGENTS
+            ],
+        )
 
         # 归属清单只存状态字段。
         manifest = self.manifest()

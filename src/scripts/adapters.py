@@ -57,6 +57,8 @@ MANIFEST_KEYS = (
     "downgrade",
     "capability",
 )
+# 可选 manifest 段：存在时须通过对应校验，不存在时保持旧工具行为不变。
+OPTIONAL_MANIFEST_KEYS = ("manual_agents",)
 
 # 每个语义字段允许的降级策略；策略名即 manifest 里 strategy 的取值域。
 ALLOWED_STRATEGIES: dict[str, frozenset[str]] = {
@@ -290,6 +292,11 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
     for key in REQUIRED_FIELD_MAP:
         if key not in manifest["field_map"]:
             raise Blocked("adapter_missing_field: field_map." + key)
+    for key in OPTIONAL_MANIFEST_KEYS:
+        if key in manifest and manifest[key] is None:
+            raise Blocked("adapter_invalid_manifest: " + key)
+    if "manual_agents" in manifest:
+        _validate_manual_agents(manifest)
     _validate_policies(manifest)
 
 
@@ -364,6 +371,36 @@ def discovery_dir(
     declared = (manifest.get("discovery") or {}).get(level)
     if not declared:
         raise Blocked("adapter_missing_field: discovery." + level)
+    base = Path(home) if home is not None else Path.home()
+    text = str(declared).strip().replace("\\", "/")
+    if text in ("~", "~/"):
+        return base
+    if text.startswith("~/"):
+        return base.joinpath(*[part for part in text[2:].split("/") if part])
+    return Path(text)
+
+
+def manual_agents_supported(manifest: dict[str, Any]) -> bool:
+    """判断 manifest 是否声明 CodeBuddy 5.0 manual 插件包输出。"""
+    return isinstance(manifest.get("manual_agents"), dict)
+
+
+def manual_agent_role_enabled(
+    manifest: dict[str, Any], role: dict[str, Any]
+) -> bool:
+    """判断角色是否显式声明参与双注册（默认字段 dualRegister）。"""
+    declared = manifest.get("manual_agents") or {}
+    flag = str(declared.get("roleFlag") or "dualRegister")
+    return role.get(flag) is True
+
+
+def manual_agents_dir(
+    manifest: dict[str, Any], level: str = "user", home: Path | str | None = None
+) -> Path:
+    """把 manual_agents 声明的插件根解析成路径（口径同 discovery_dir）。"""
+    declared = (manifest.get("manual_agents") or {}).get(level)
+    if not declared:
+        raise Blocked("adapter_missing_field: manual_agents." + level)
     base = Path(home) if home is not None else Path.home()
     text = str(declared).strip().replace("\\", "/")
     if text in ("~", "~/"):
@@ -452,6 +489,47 @@ def _validate_skill_discovery(manifest: dict[str, Any]) -> None:
         for level in DISCOVERY_LEVELS:
             if not declared.get(level):
                 raise Blocked("adapter_missing_field: skill_discovery." + level)
+
+
+def _validate_manual_agents(manifest: dict[str, Any]) -> None:
+    """校验 CodeBuddy 5.0 manual 插件包声明的结构与路径安全。"""
+    declared = manifest.get("manual_agents")
+    if not isinstance(declared, dict):
+        raise Blocked("adapter_invalid_manifest: manual_agents")
+    for level in DISCOVERY_LEVELS:
+        if not declared.get(level):
+            raise Blocked("adapter_missing_field: manual_agents." + level)
+    modes = declared.get("modes")
+    if not isinstance(modes, list) or not modes or any(
+        not isinstance(mode, str) or not mode for mode in modes
+    ):
+        raise Blocked("adapter_invalid_manifest: manual_agents.modes")
+    role_flag = declared.get("roleFlag")
+    if not isinstance(role_flag, str) or not role_flag:
+        raise Blocked("adapter_missing_field: manual_agents.roleFlag")
+    plugin = declared.get("plugin")
+    if not isinstance(plugin, dict):
+        raise Blocked("adapter_missing_field: manual_agents.plugin")
+    for key in (
+        "manifest_dir",
+        "manifest_file",
+        "agents_dir",
+        "settings_file",
+        "settings_agent_key",
+    ):
+        value = plugin.get(key)
+        if not isinstance(value, str) or not value:
+            raise Blocked("adapter_missing_field: manual_agents.plugin." + key)
+        if any(sep in value for sep in PATH_SEPARATORS):
+            raise Blocked("adapter_invalid_manifest: manual_agents.plugin." + key)
+    frontmatter = declared.get("frontmatter")
+    if not isinstance(frontmatter, dict):
+        raise Blocked("adapter_missing_field: manual_agents.frontmatter")
+    omit = frontmatter.get("omit")
+    if not isinstance(omit, list) or any(not isinstance(key, str) for key in omit):
+        raise Blocked("adapter_invalid_manifest: manual_agents.frontmatter.omit")
+    if "enabled_hint" in declared and not isinstance(declared["enabled_hint"], str):
+        raise Blocked("adapter_invalid_manifest: manual_agents.enabled_hint")
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

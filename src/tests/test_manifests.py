@@ -213,6 +213,34 @@ class ManifestMappingTests(unittest.TestCase):
             else:
                 self.assertNotEqual(style, "booleans", tool + " 不使用布尔工具开关形式")
 
+    def test_codebuddy_declares_manual_plugin_bundle(self) -> None:
+        codebuddy = self.manifests["codebuddy"]
+        manual = codebuddy["manual_agents"]
+        self.assertEqual(manual["modes"], ["primary"])
+        self.assertEqual(manual["user"], "~/.codebuddy/manual-agents/plugins")
+        self.assertEqual(manual["roleFlag"], "dualRegister")
+        self.assertNotIn("subagentMode", manual)
+        self.assertEqual(codebuddy["fixed"], {})
+        self.assertEqual(codebuddy["tools"]["names"]["read"], ["Read", "Glob", "Grep"])
+        self.assertEqual(codebuddy["tools"]["names"]["skill"], ["Skill"])
+        self.assertEqual(
+            codebuddy["downgrade"]["mode"]["map"]["primary"],
+            "manual",
+            "未标记 dualRegister 的 primary 角色保持原有字段值",
+        )
+        self.assertEqual(
+            codebuddy["tools"]["names"]["task"],
+            "Agent",
+            "调度角色的 task 能力必须映射为当前工具名 Agent",
+        )
+        self.assertEqual(codebuddy["field_map"]["mode"], "agentMode")
+        dual = [
+            name
+            for name, role in self.header_spec["agents"].items()
+            if role.get("dualRegister") is True
+        ]
+        self.assertEqual(dual, ["design-flow", "dev-flow"])
+
 
 class OpenCodeV2Tests(unittest.TestCase):
     """OpenCode V2：发现目录、字段映射与 permissions 规则表。"""

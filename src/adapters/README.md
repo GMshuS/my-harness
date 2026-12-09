@@ -15,9 +15,13 @@
 | tool | 成品格式 | 发现目录（user 级） | skill 目录（user 级） | 主/子声明 | 推理力度 | 权限 | 工具声明 |
 |---|---|---|---|---|---|---|---|
 | `opencode` | Markdown | `~/.config/opencode/agents` | `~/.config/opencode/skills` | `mode: primary\|subagent` | 无（用工具默认） | `permissions` 规则表 | 无（由 `permissions` 表达） |
-| `codebuddy` | Markdown | `~/.codebuddy/agents` | `~/.codebuddy/skills` | `agentMode: manual\|agentic` | 无（省略） | `permissionMode` | 逗号分隔工具名串 |
+| `codebuddy` | Markdown | `~/.codebuddy/agents`（subagent）+ `~/.codebuddy/manual-agents/plugins`（manual 插件包） | `~/.codebuddy/skills` | 5.0：`primary` 双注册同名 subagent（`agentMode: agentic`）与 manual 插件；manual md 不写 `agentMode` | 无（省略） | `permissionMode` | 逗号分隔工具名串（5.0 名称：`Read`/`Glob`/`Grep`/`Write`/`Edit`/`Bash`/`WebFetch`/`WebSearch`/`Agent`/`Skill`） |
 | `claude-code` | Markdown | `~/.claude/agents` | `~/.claude/skills` | 无（调用方式决定） | `effort`（档位） | 无（继承主会话） | 逗号分隔工具名串 |
 | `codex` | **TOML** | `~/.codex/agents` | `~/.agents/skills`（canonical） | 无（spawn 决定） | `model_reasoning_effort`（档位） | `sandbox_mode` | 无（`features.*` 全局开关） |
+
+CodeBuddy 5.0 中仅 header-spec 标记 `dualRegister: true` 的 `primary` 角色会同时产出同名 subagent 与 manual 插件包；manual 插件包含
+`.codebuddy-plugin/plugin.json`、`settings.json`、`agents/<名>.md` 三文件。harness 只生成文件并在
+安装报告的 `manualSteps` 中提示启用 `<名>@manual-agents`，不写用户级 `settings.json`。
 
 标记为「待实测」的条目（各 manifest 的 `notes.pending`）需在真实工具上验证；
 验证结论无论正反，都只更新对应 manifest 的字段与策略，不动脚本。

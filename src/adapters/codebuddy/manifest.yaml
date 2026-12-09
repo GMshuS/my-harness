@@ -10,6 +10,25 @@ discovery:
   user: ~/.codebuddy/agents
   project: .codebuddy/agents
 
+# CodeBuddy 5.0：仅 header-spec 标记 dualRegister 的 primary 角色双注册
+# （同名 subagent + manual 插件包）。enabledPlugins 只生成提示，不写用户级 settings.json。
+manual_agents:
+  user: ~/.codebuddy/manual-agents/plugins
+  project: .codebuddy/manual-agents/plugins
+  modes: [primary]
+  roleFlag: dualRegister
+  plugin:
+    manifest_dir: .codebuddy-plugin
+    manifest_file: plugin.json
+    agents_dir: agents
+    settings_file: settings.json
+    settings_agent_key: agent
+    author: zmcpz-harness
+    keywords: [custom-manual-agent]
+  frontmatter:
+    omit: [agentMode, enabled, enabledAutoRun, permissionMode]
+  enabled_hint: "<name>@manual-agents"
+
 # skill 发现目录：CodeBuddy 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:
   supported: true
@@ -25,31 +44,29 @@ field_map:
   tools: tools
   permission: permissionMode
 
-fixed:
-  enabled: true
-  enabledAutoRun: true
+# CodeBuddy 5.0 不再使用 enabled / enabledAutoRun；工具级固定字段留空。
+fixed: {}
 
 # 一个语义能力可由多个本工具工具名承载，输出时按声明顺序展开为逗号分隔串。
 tools:
   style: csv
   names:
     read:
-      - read_file
-      - list_files
-      - search_file
-      - search_content
+      - Read
+      - Glob
+      - Grep
     write:
-      - write_to_file
+      - Write
     edit:
-      - replace_in_file
+      - Edit
     bash:
-      - execute_command
+      - Bash
     webfetch:
-      - web_fetch
-      - web_search
-    task: null
+      - WebFetch
+      - WebSearch
+    task: Agent
     skill:
-      - use_skill
+      - Skill
 
 downgrade:
   temperature:
@@ -83,6 +100,7 @@ notes:
   verified: false
   sources:
     - https://www.codebuddy.ai/docs/  # 官方 agent 字段说明，实测以本机 CodeBuddy 版本为准
+    - https://www.codebuddy.cn/docs/ide/Features/Subagents  # 5.0 subagent / manual 差异
   pending:
     - permissionMode 的取值域（default/plan/acceptEdits/bypassPermissions）需实测确认
-    - user 级发现目录 ~/.codebuddy/agents 需实测确认
+    - manual 插件启用需用户在 ~/.codebuddy/settings.json 手动设置 enabledPlugins

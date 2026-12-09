@@ -124,8 +124,12 @@ class AdapterMappingTests(unittest.TestCase):
 
     def test_fixed_fields_are_not_part_of_role_mapping(self) -> None:
         fields = self.map("codebuddy", "dev-flow-plan")["fields"]
-        self.assertNotIn("enabled", fields, "工具级固定项由组装层从 fixed 段补齐")
-        self.assertTrue(self.manifests["codebuddy"]["fixed"]["enabled"])
+        self.assertNotIn("enabled", fields, "工具级固定项不进角色映射结果")
+        self.assertEqual(
+            self.manifests["codebuddy"]["fixed"],
+            {},
+            "CodeBuddy 5.0 不再使用 enabled / enabledAutoRun",
+        )
 
     def test_every_tool_maps_every_declared_agent(self) -> None:
         for tool in TOOLS:

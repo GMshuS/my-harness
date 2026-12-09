@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import tomllib
 import unittest
@@ -118,14 +119,15 @@ class AssembleBaselineTests(unittest.TestCase):
             "字段顺序必须按 manifest 的 field_map 声明顺序，保证哈希稳定",
         )
 
-    def test_codebuddy_appends_fixed_fields_last(self) -> None:
+    def test_codebuddy_uses_5_0_tool_names_and_no_legacy_fixed_fields(self) -> None:
         fields = self.frontmatter(self.product("codebuddy")["content"])
+        self.assertNotIn("enabled", fields)
+        self.assertNotIn("enabledAutoRun", fields)
         self.assertEqual(
-            list(fields)[-2:],
-            ["enabled", "enabledAutoRun"],
-            "工具级固定字段追加在角色字段之后",
+            fields["tools"],
+            "Read,Glob,Grep,Write,Edit,Bash,Skill",
+            "CodeBuddy 5.0 工具名与语义顺序必须来自 manifest",
         )
-        self.assertTrue(fields["enabled"], "fixed 取值原样写入")
 
     def test_no_model_field_is_generated(self) -> None:
         for tool in MARKDOWN_TOOLS:
@@ -229,6 +231,95 @@ class AssembleWriteTests(unittest.TestCase):
             agents=["dev-flow-code"],
         )
         self.assertEqual([product["agent"] for product in products], ["dev-flow-code"])
+
+
+class CodeBuddyManualPluginTests(unittest.TestCase):
+    """CodeBuddy 5.0：primary 角色双注册，manual 插件包三文件。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.header_spec = adapters.load_header_spec()
+        cls.manifest = adapters.load_manifest("codebuddy")
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def products(self, agent: str) -> list[dict[str, Any]]:
+        return assemble.assemble_all(
+            self.manifest, self.header_spec, home=self.home, agents=[agent]
+        )
+
+    def frontmatter(self, content: str) -> dict[str, Any]:
+        head = content[4:].partition("\n---\n")[0]
+        return yaml.safe_load(head)
+
+    def test_primary_role_emits_subagent_and_manual_plugin(self) -> None:
+        products = self.products("dev-flow")
+
+        self.assertEqual(len(products), 4)
+        self.assertEqual(products[0]["agent"], "dev-flow")
+        self.assertEqual(
+            products[0]["path"], self.home / ".codebuddy" / "agents" / "dev-flow.md"
+        )
+        self.assertEqual(
+            {product.get("kind") for product in products[1:]},
+            {"manual-agent", "manual-settings", "manual-plugin-manifest"},
+        )
+        self.assertTrue(
+            all(str(product["agent"]).startswith("dev-flow@manual:") for product in products[1:])
+        )
+
+        sub_fields = self.frontmatter(products[0]["content"])
+        self.assertEqual(sub_fields["agentMode"], "manual")
+        self.assertNotIn("enabled", sub_fields)
+        self.assertNotIn("enabledAutoRun", sub_fields)
+        self.assertIn("Agent", sub_fields["tools"].split(","))
+        self.assertIn("Read", sub_fields["tools"].split(","))
+
+        manual = next(product for product in products if product.get("kind") == "manual-agent")
+        self.assertEqual(
+            manual["path"],
+            self.home
+            / ".codebuddy"
+            / "manual-agents"
+            / "plugins"
+            / "dev-flow"
+            / "agents"
+            / "dev-flow.md",
+        )
+        manual_fields = self.frontmatter(manual["content"])
+        self.assertNotIn("agentMode", manual_fields)
+        self.assertNotIn("enabled", manual_fields)
+        self.assertNotIn("enabledAutoRun", manual_fields)
+        self.assertIn("Agent", manual_fields["tools"].split(","))
+
+        plugin = next(
+            product for product in products if product.get("kind") == "manual-plugin-manifest"
+        )
+        payload = json.loads(plugin["content"])
+        self.assertEqual(payload["name"], "dev-flow")
+        self.assertEqual(payload["version"], "0.1.0")
+        self.assertEqual(payload["agents"], ["./agents/dev-flow.md"])
+
+        settings = next(
+            product for product in products if product.get("kind") == "manual-settings"
+        )
+        self.assertEqual(json.loads(settings["content"]), {"agent": "dev-flow"})
+
+    def test_subagent_role_has_no_manual_plugin(self) -> None:
+        products = self.products("dev-flow-plan")
+        self.assertEqual([product["agent"] for product in products], ["dev-flow-plan"])
+
+    def test_non_dual_primary_keeps_manual_mode(self) -> None:
+        products = self.products("prd-flow")
+        self.assertEqual([product["agent"] for product in products], ["prd-flow"])
+        fields = self.frontmatter(products[0]["content"])
+        self.assertEqual(fields["agentMode"], "manual")
+        self.assertFalse(any(product.get("manualAgent") for product in products))
 
 
 class AssembleGuardTests(unittest.TestCase):

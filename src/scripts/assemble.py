@@ -6,6 +6,7 @@
       （工具格式层：``format`` / ``field_map`` / ``fixed`` / ``body_field`` / ``discovery``）。
 输出：``assemble_agent`` → ``{agent, tool, path, content, downgrades}``；
       ``assemble_all`` → 按 header-spec 声明顺序的成品清单；``write_products`` → 已写路径清单。
+      CodeBuddy 5.0 的 primary 角色额外产出 manual 插件包三文件（agent md / plugin.json / settings.json）。
 
 两种成品：
 
@@ -20,6 +21,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -94,6 +96,92 @@ def assemble_agent(
     }
 
 
+def _json_text(payload: dict[str, Any]) -> str:
+    """把插件 JSON 序列化为稳定的 UTF-8 文本（用于哈希与写盘）。"""
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
+def _plugin_version(agents_dir: Path | str | None) -> str:
+    """插件版本号取发布包 VERSION；缺失时回退到 1.0.0。"""
+    base = Path(agents_dir).parent if agents_dir is not None else SRC_DIR
+    version_file = base / "VERSION"
+    if version_file.is_file():
+        text = version_file.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    return "1.0.0"
+
+
+def assemble_manual_plugin(
+    manifest: dict[str, Any],
+    header_spec: dict[str, Any],
+    agent: str,
+    body: str,
+    home: Path | str | None = None,
+    version: str | None = None,
+) -> list[dict[str, Any]]:
+    """为声明了 manual 插件输出的 primary 角色生成三文件插件包。
+
+    返回的每个产品都带唯一 ``agent`` 标签和 ``manualAgent`` 字段，
+    便于归属清单按单文件登记、安装报告汇总手动启用提示。
+    """
+    declared = manifest.get("manual_agents")
+    if not adapters.manual_agents_supported(manifest):
+        return []
+    role = (header_spec.get("agents") or {}).get(agent) or {}
+    modes = [str(mode) for mode in (declared.get("modes") or [])]
+    if str(role.get("mode") or "") not in modes:
+        return []
+    if not adapters.manual_agent_role_enabled(manifest, role):
+        return []
+    _validate_agent_name(agent)
+
+    resolved = adapters.resolve_header(manifest, header_spec, agent)
+    fields = dict(resolved["fields"])
+    for key in ((declared.get("frontmatter") or {}).get("omit") or []):
+        fields.pop(str(key), None)
+    manual_manifest = dict(manifest)
+    manual_manifest["fixed"] = {}
+    agent_content = render(manual_manifest, fields, body)
+
+    plugin = declared["plugin"]
+    root = adapters.manual_agents_dir(manifest, "user", home) / agent
+    extension = str(manifest["extension"])
+    rel_agent = Path(str(plugin["agents_dir"])) / (agent + extension)
+    rel_settings = Path(str(plugin["settings_file"]))
+    rel_manifest = Path(str(plugin["manifest_dir"])) / str(plugin["manifest_file"])
+
+    plugin_payload = {
+        "name": agent,
+        "version": version or _plugin_version(None),
+        "description": str(fields.get("description") or role.get("description") or ""),
+        "author": {"name": str(plugin.get("author") or "CodeBuddy Custom Agent")},
+        "agents": ["./" + rel_agent.as_posix()],
+        "keywords": [str(key) for key in (plugin.get("keywords") or [])],
+    }
+    settings_payload = {str(plugin["settings_agent_key"]): agent}
+
+    def product(rel: Path, content: str, kind: str) -> dict[str, Any]:
+        return {
+            "agent": f"{agent}@manual:{rel.as_posix()}",
+            "tool": str(manifest.get("tool")),
+            "path": root / rel,
+            "content": content,
+            "downgrades": [],
+            "kind": kind,
+            "manualAgent": agent,
+            "enabledHint": str(
+                declared.get("enabled_hint") or "<name>@manual-agents"
+            ).replace("<name>", agent),
+        }
+
+    return [
+        product(rel_agent, agent_content, "manual-agent"),
+        product(rel_settings, _json_text(settings_payload), "manual-settings"),
+        product(rel_manifest, _json_text(plugin_payload), "manual-plugin-manifest"),
+    ]
+
+
 def assemble_all(
     manifest: dict[str, Any],
     header_spec: dict[str, Any],
@@ -121,10 +209,17 @@ def assemble_all(
     unknown = [agent for agent in selected if agent not in declared]
     if unknown:
         raise Blocked("header_spec_missing_agent: " + ",".join(unknown))
-    return [
-        assemble_agent(manifest, header_spec, agent, read_body(agent, agents_dir), home)
-        for agent in selected
-    ]
+    version = _plugin_version(agents_dir)
+    products: list[dict[str, Any]] = []
+    for agent in selected:
+        body = read_body(agent, agents_dir)
+        products.append(assemble_agent(manifest, header_spec, agent, body, home))
+        products.extend(
+            assemble_manual_plugin(
+                manifest, header_spec, agent, body, home, version=version
+            )
+        )
+    return products
 
 
 def read_body(agent: str, agents_dir: Path | str | None = None) -> str:
