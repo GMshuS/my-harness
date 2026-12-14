@@ -1,4 +1,4 @@
-"""模板库用例：PRD 9 章契约、dev 双模板 8 章与分端 H3 差异。
+"""模板库用例：PRD 9 章契约、dev-standard 8 章与语义槽位契约。
 
 用例直接解析模板文件本身（frontmatter + `### 产物骨架` 代码块），
 保证「模板即输出定义」的契约在数据层可机械校验。
@@ -16,10 +16,7 @@ import yaml
 SRC_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = SRC_DIR / "templates"
 PRD_TEMPLATE = TEMPLATES_DIR / "prd" / "prd-standard.md"
-DEV_TEMPLATES = {
-    "backend": TEMPLATES_DIR / "dev" / "backend.md",
-    "frontend": TEMPLATES_DIR / "dev" / "frontend.md",
-}
+DEV_TEMPLATE = TEMPLATES_DIR / "dev" / "dev-standard.md"
 
 SKELETON_HEADING = "### 产物骨架"
 SKELETON_FENCE = "```markdown"
@@ -45,6 +42,40 @@ DEV_SECTIONS = [
     "验证与回退安排",
     "待确认项",
     "修正记录",
+]
+DEV_SLOTS = [
+    "产品依据",
+    "知识依据",
+    "代码现状",
+    "现状与动因",
+    "目标",
+    "非目标",
+    "范围与核心问题",
+    "技术选型与整体方案",
+    "静态结构",
+    "动态主链路",
+    "模块与文件结构",
+    "关键决策与否决理由",
+    "UI 与状态视图",
+    "接口契约 / 数据契约",
+    "数据模型 / 存储设计",
+    "功能设计",
+    "并发与一致性",
+    "路由 / 权限 / 深链恢复",
+    "异常与错误路径",
+    "一致性",
+    "容量与性能",
+    "迁移与回滚",
+    "安全",
+    "兼容",
+    "视觉一致性",
+    "可访问性（a11y）",
+    "跨端契约漂移",
+    "验收标准",
+    "测试执行方式",
+    "灰度与回滚",
+    "视觉回归",
+    "兼容矩阵",
 ]
 
 
@@ -152,27 +183,6 @@ def numbered_titles(text: str) -> list[str]:
     return raw_titles(text, "##")
 
 
-def h3_of(text: str, heading_contains: str) -> list[str]:
-    """取某个 H2 章节下的全部 H3 标题。
-
-    Args:
-        text: 产物骨架文本。
-        heading_contains: 目标 H2 标题包含的关键字。
-
-    Returns:
-        该章节下的 H3 标题原文列表（含编号，保持出现顺序）。
-    """
-    collected: list[str] = []
-    inside = False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = heading_contains in line
-            continue
-        if inside and line.startswith("### "):
-            collected.append(line[4:].strip())
-    return collected
-
-
 class PrdTemplateTests(unittest.TestCase):
     """PRD 模板：9 章结构与 `prd/v1` 契约 frontmatter。"""
 
@@ -206,120 +216,72 @@ class PrdTemplateTests(unittest.TestCase):
 
 
 class DevTemplateTests(unittest.TestCase):
-    """dev 双模板：共用 8 章 H2，H3 按端差异化。"""
+    """dev-standard 模板：8 章 H2 固定，子章节语义槽位化。"""
 
     def setUp(self) -> None:
-        self.texts = {
-            name: read_template(path) for name, path in DEV_TEMPLATES.items()
-        }
-        self.bodies = {name: skeleton(text) for name, text in self.texts.items()}
+        self.text = read_template(DEV_TEMPLATE)
+        self.body = skeleton(self.text)
 
-    def test_dev_templates_share_eight_h2_and_differ_in_h3(self) -> None:
-        for name, body in self.bodies.items():
-            with self.subTest(template=name):
-                titles = numbered_titles(body)
-                self.assertEqual(len(titles), 8, name + " 必须是 8 章")
-                self.assertEqual(section_titles(body, "##"), DEV_SECTIONS)
+    def test_dev_standard_has_eight_h2_and_no_fixed_h3(self) -> None:
+        meta = frontmatter(self.text)
+        self.assertEqual(meta["schema"], "dev-design/v1")
+        self.assertEqual(meta["name"], "dev-standard")
+        self.assertEqual(str(meta["version"]), "1.0")
 
-        backend_h3 = set(section_titles(self.bodies["backend"], "###"))
-        frontend_h3 = set(section_titles(self.bodies["frontend"], "###"))
-        self.assertTrue(
-            {"接口设计", "数据模型", "功能设计", "并发与一致性"} <= backend_h3
-        )
-        self.assertTrue(
-            {"UI设计", "功能设计", "依赖接口与数据契约"} <= frontend_h3
-        )
+        titles = numbered_titles(self.body)
+        self.assertEqual(len(titles), 8, "dev 模板必须是 8 章")
+        self.assertEqual(section_titles(self.body, "##"), DEV_SECTIONS)
         self.assertEqual(
-            backend_h3 & {"UI设计", "依赖接口与数据契约"}, set()
+            section_titles(self.body, "###"),
+            [],
+            "产物骨架不得写死 H3 子章节",
         )
-        self.assertEqual(frontend_h3 & {"接口设计", "数据模型", "并发与一致性"}, set())
+        self.assertIn("H3 / H4 标题、编号和顺序不强制", self.text)
+        self.assertIn("槽位语义识别", self.text)
 
-        self.assertEqual(
-            h3_of(self.bodies["backend"], "总体设计")[:4],
-            [
-                "3.1 技术选型与整体方案",
-                "3.2 架构分层与服务边界",
-                "3.3 主链路流程",
-                "3.4 模块与文件结构",
-            ],
-        )
-        self.assertEqual(
-            h3_of(self.bodies["backend"], "详细设计"),
-            [
-                "4.1 接口设计",
-                "4.2 数据模型",
-                "4.3 功能设计",
-                "4.4 并发与一致性",
-            ],
-        )
-        self.assertEqual(
-            h3_of(self.bodies["frontend"], "总体设计")[:4],
-            [
-                "3.1 技术选型与整体方案",
-                "3.2 页面与组件结构",
-                "3.3 主链路流程",
-                "3.4 模块与文件结构",
-            ],
-        )
-        self.assertEqual(
-            h3_of(self.bodies["frontend"], "详细设计"),
-            ["4.1 UI设计", "4.2 功能设计", "4.3 依赖接口与数据契约"],
-        )
+    def test_dev_standard_declares_semantic_slots(self) -> None:
+        for slot in DEV_SLOTS:
+            with self.subTest(slot=slot):
+                self.assertIn(slot, self.text, "语义槽位缺失： " + slot)
 
-    def test_function_design_is_h3_under_detailed_design(self) -> None:
-        for name, body in self.bodies.items():
-            with self.subTest(template=name):
-                detailed = h3_of(body, "详细设计")
-                self.assertTrue(detailed, name + " 的详细设计必须有 H3 子章节")
-                self.assertIn("功能设计", section_titles(body, "###"))
-                expected_first = "接口设计" if name == "backend" else "UI设计"
-                expected_position = 2 if name == "backend" else 1
-                self.assertTrue(detailed[0].startswith("4.1"))
-                self.assertIn(expected_first, detailed[0])
-                self.assertTrue(detailed[expected_position].endswith("功能设计"))
-                h2 = section_titles(body, "##")
-                self.assertNotIn("功能设计", h2, "功能设计不得是并列 H2")
+    def test_dev_standard_declares_frontmatter_contract(self) -> None:
+        meta = frontmatter(self.text)
+        self.assertEqual(meta["schema"], "dev-design/v1")
+        self.assertEqual(meta["name"], "dev-standard")
+        for field in CANDIDATE_FIELDS:
+            self.assertIn(field, meta)
+        for field in (
+            "name",
+            "status",
+            "source",
+            "inputType",
+            "template",
+            "template_selection",
+            "revision",
+            "name_source",
+        ):
+            self.assertIn("`" + field + "`", self.text)
+        self.assertIn("<YYYYMMDD>-req-", self.text, "需求名须使用日期前缀格式")
+        self.assertIn("dev-standard@1.0", self.text, "template 字段须指向本模板文件")
+        for selection in ("用户确认", "init 指定"):
+            self.assertIn(
+                selection,
+                self.text,
+                "template_selection 两值必须写清",
+            )
+        self.assertNotIn("最小骨架", self.text, "模板缺失即阻断，不保留兜底值")
 
-    def test_dev_templates_declare_frontmatter_contract(self) -> None:
-        for name, text in self.texts.items():
-            with self.subTest(template=name):
-                meta = frontmatter(text)
-                self.assertEqual(meta["schema"], "dev-design/v1")
-                self.assertEqual(meta["name"], name)
-                for field in CANDIDATE_FIELDS:
-                    self.assertIn(field, meta)
-                for field in (
-                    "name",
-                    "status",
-                    "source",
-                    "inputType",
-                    "template",
-                    "template_selection",
-                    "revision",
-                    "name_source",
-                ):
-                    self.assertIn("`" + field + "`", text)
-                self.assertIn("<YYYYMMDD>-req-", text, "需求名须使用日期前缀格式")
-                self.assertIn(name + "@", text, "template 字段须指向本模板文件")
-                for selection in ("用户确认", "init 指定"):
-                    self.assertIn(
-                        selection, text, "template_selection 两值必须写清"
-                    )
-                self.assertNotIn(
-                    "最小骨架", text, "模板缺失即阻断，不保留兜底值"
-                )
-
-    def test_dev_templates_state_layout_discipline(self) -> None:
-        for name, body in self.bodies.items():
-            with self.subTest(template=name):
-                for section in ("总体设计", "详细设计", "验证与回退安排"):
-                    self.assertIn(section, section_titles(body, "##"))
-                self.assertIn("只记最终态", self.texts[name])
-                self.assertIn("过程态内容", self.texts[name])
+    def test_dev_standard_state_layout_discipline(self) -> None:
+        h2 = section_titles(self.body, "##")
+        for section in ("总体设计", "详细设计", "验证与回退安排"):
+            self.assertIn(section, h2)
+        self.assertIn("只记最终态", self.text)
+        self.assertIn("讨论反复", self.text)
+        self.assertIn("不适用 + 理由", self.text)
 
 
 class TemplateLibraryTests(unittest.TestCase):
-    """模板库整体：候选元信息齐备、无 generic、test 目录仅占位。"""
+    """模板库整体：候选元信息齐备、dev 单模板、test 目录仅占位。"""
 
     def test_all_templates_declare_candidate_metadata(self) -> None:
         files = sorted(TEMPLATES_DIR.glob("*/*.md"))
@@ -330,6 +292,12 @@ class TemplateLibraryTests(unittest.TestCase):
                 for field in CANDIDATE_FIELDS:
                     self.assertIn(field, meta, path.name + " 缺候选元信息： " + field)
                 self.assertIn(meta["schema"], {"dev-design/v1", "prd/v1"})
+
+    def test_dev_library_has_only_standard_template(self) -> None:
+        dev_files = sorted((TEMPLATES_DIR / "dev").glob("*.md"))
+        self.assertEqual([path.name for path in dev_files], ["dev-standard.md"])
+        self.assertFalse((TEMPLATES_DIR / "dev" / "backend.md").exists())
+        self.assertFalse((TEMPLATES_DIR / "dev" / "frontend.md").exists())
 
     def test_template_library_has_no_generic_and_keeps_test_placeholder(self) -> None:
         self.assertFalse(

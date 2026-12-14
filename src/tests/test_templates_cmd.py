@@ -84,26 +84,29 @@ class TemplatesCommandTests(unittest.TestCase):
         self.assertTrue(Path(result["effectivePath"]).is_file())
         self.assertEqual(result["warnings"], [])
 
-    def test_kind_dev_with_multiple_candidates_is_not_unique(self) -> None:
+    def test_kind_dev_uses_global_unique_candidate(self) -> None:
         result = templates_cmd.query("dev", self.workspace, self.package)
-        self.assertFalse(result["unique"])
-        self.assertIsNone(result["effective"])
-        self.assertEqual(result["source"], templates_cmd.SOURCE_NONE)
-        self.assertEqual(len(result["candidates"]), 2)
+        self.assertEqual(result["effective"], "dev-standard@1.0")
+        self.assertEqual(result["source"], templates_cmd.SOURCE_GLOBAL)
+        self.assertTrue(result["unique"])
+        self.assertEqual(len(result["candidates"]), 1)
+        self.assertEqual(result["effectivePath"], result["candidates"][0]["path"])
+        self.assertTrue(Path(result["effectivePath"]).is_file())
+        self.assertEqual(result["warnings"], [])
 
     def test_project_value_overrides_global(self) -> None:
-        self.write_schema("backend@2.0")
+        self.write_schema("dev-standard@1.0")
         result = templates_cmd.query("dev", self.workspace, self.package)
-        self.assertEqual(result["effective"], "backend@2.0")
+        self.assertEqual(result["effective"], "dev-standard@1.0")
         self.assertEqual(result["source"], templates_cmd.SOURCE_PROJECT)
 
     def test_effective_path_resolves_project_template(self) -> None:
-        self.write_schema("backend@2.0")
+        self.write_schema("dev-standard@1.0")
 
         result = templates_cmd.query("dev", self.workspace, self.package)
 
-        expected = Path(self.package) / "templates" / "dev" / "backend.md"
-        self.assertEqual(result["effective"], "backend@2.0")
+        expected = Path(self.package) / "templates" / "dev" / "dev-standard.md"
+        self.assertEqual(result["effective"], "dev-standard@1.0")
         self.assertEqual(result["effectivePath"], str(expected))
         self.assertTrue(Path(result["effectivePath"]).is_file())
         self.assertEqual(result["warnings"], [])
@@ -171,7 +174,7 @@ class FlowStateTests(unittest.TestCase):
         self.project = self.workspace / templates_cmd.PROJECT_DIR_NAME
         self.project.mkdir()
         (self.project / templates_cmd.SCHEMA_TARGET).write_text(
-            schema_text("backend@2.0"), encoding="utf-8"
+            schema_text("dev-standard@1.0"), encoding="utf-8"
         )
 
     def test_flow_state_module_is_removed(self) -> None:

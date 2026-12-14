@@ -196,7 +196,11 @@ class TemplateGuideTests(unittest.TestCase):
                         {"name": "prd-standard", "version": "1.0", "path": "/t/p.md"}
                     ],
                     "dev": [
-                        {"name": "backend", "version": "2.0", "path": "/t/b.md"}
+                        {
+                            "name": "dev-standard",
+                            "version": "1.0",
+                            "path": "/t/d.md",
+                        }
                     ],
                 },
                 "project": str(self.workspace / ".zmcpz-harness"),
@@ -216,7 +220,7 @@ class TemplateGuideTests(unittest.TestCase):
         self.assertIsNotNone(patched)
         assert patched is not None
         self.assertEqual(
-            patched.template, ["prd:prd-standard@1.0", "dev:backend@2.0"]
+            patched.template, ["prd:prd-standard@1.0", "dev:dev-standard@1.0"]
         )
         self.assertIn("请选择", output.getvalue())
         self.assertEqual(
@@ -242,7 +246,7 @@ class TemplateGuideTests(unittest.TestCase):
         assert patched is not None
         self.assertEqual(
             patched.template,
-            ["test:null", "prd:prd-standard@1.0", "dev:backend@2.0"],
+            ["test:null", "prd:prd-standard@1.0", "dev:dev-standard@1.0"],
             "已有选择必须保留，空输入取首个候选",
         )
 

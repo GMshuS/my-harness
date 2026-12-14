@@ -126,7 +126,7 @@ class InitBase(unittest.TestCase):
         options: dict[str, Any] = {
             "workspace": self.workspace,
             "package": self.package,
-            "template_dev": "backend",
+            "template_dev": "dev-standard",
             "template_prd": "prd-standard",
         }
         options.update(kwargs)
@@ -151,18 +151,18 @@ class InitLayoutTests(InitBase):
 
         declaration = (self.project / "schema.yaml").read_text(encoding="utf-8")
         self.assertIn('prd: "prd-standard@1.0"', declaration)
-        self.assertIn('dev: "backend@2.0"', declaration)
+        self.assertIn('dev: "dev-standard@1.0"', declaration)
 
         second = init.init(self.make_request())
         self.assertTrue(second["unchanged"], "二次 init 必须幂等")
         self.assertIsNone(second["backup"])
 
     def test_template_choice_written_as_name_at_version(self) -> None:
-        result = init.init(self.make_request(template_dev="frontend@2.0"))
+        result = init.init(self.make_request(template_dev="dev-standard@1.0"))
 
-        self.assertEqual(result["selected"]["dev"], "frontend@2.0")
+        self.assertEqual(result["selected"]["dev"], "dev-standard@1.0")
         declaration = (self.project / "schema.yaml").read_text(encoding="utf-8")
-        self.assertIn('dev: "frontend@2.0"', declaration)
+        self.assertIn('dev: "dev-standard@1.0"', declaration)
         self.assertIn('test: null', declaration)
 
     def test_project_dir_name_matches_configuration(self) -> None:
@@ -181,10 +181,10 @@ class InitTemplateTests(InitBase):
         result = init.init(self.make_request())
 
         self.assertEqual(len(result["candidates"]["prd"]), 1)
-        self.assertEqual(len(result["candidates"]["dev"]), 2)
+        self.assertEqual(len(result["candidates"]["dev"]), 1)
         self.assertEqual(result["candidates"]["test"], [])
         names = {item["name"] for item in result["candidates"]["dev"]}
-        self.assertEqual(names, {"backend", "frontend"})
+        self.assertEqual(names, {"dev-standard"})
         self.assertEqual(
             set(result["candidates"]["prd"][0]),
             set(init.CANDIDATE_FIELDS) | {"path"},
@@ -196,17 +196,17 @@ class InitTemplateTests(InitBase):
         self.assertTrue(str(blocked.exception).startswith("unknown_template"))
 
     def test_ambiguous_template_blocked(self) -> None:
-        # 同类别放两份 name/version 完全相同的模板，按名称选即产生歧义。
-        duplicate = self.package / "templates" / "dev" / "backend-copy.md"
-        source = self.package / "templates" / "dev" / "backend.md"
+        # 同类别放两份同名模板，按名称选即产生歧义。
+        duplicate = self.package / "templates" / "dev" / "dev-standard-copy.md"
+        source = self.package / "templates" / "dev" / "dev-standard.md"
         duplicate.write_text(
             source.read_text(encoding="utf-8").replace(
-                "version: 2.0", "version: 3.0", 1
+                "version: 1.0", "version: 2.0", 1
             ),
             encoding="utf-8",
         )
         with self.assertRaises(Blocked) as blocked:
-            init.init(self.make_request(template_dev="backend"))
+            init.init(self.make_request(template_dev="dev-standard"))
         self.assertTrue(str(blocked.exception).startswith("ambiguous_template"))
 
     def test_bad_frontmatter_blocked(self) -> None:
@@ -295,7 +295,7 @@ class InitGuardTests(InitBase):
             "已存在的手工内容必须原样保留",
         )
         self.assertIn(
-            'templates:\n  prd: "prd-standard@1.0"\n  dev: "backend@2.0"\n',
+            'templates:\n  prd: "prd-standard@1.0"\n  dev: "dev-standard@1.0"\n',
             text,
             "缺块时在文末补出 templates 段并写入本次选择",
         )
@@ -357,7 +357,7 @@ class InitCliTests(InitBase):
 
     def test_init_command_returns_json_and_exit_0(self) -> None:
         completed = self.run_cli(
-            "--template-dev", "backend", "--template-prd", "prd-standard"
+            "--template-dev", "dev-standard", "--template-prd", "prd-standard"
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         payload = json.loads(completed.stdout)
@@ -386,7 +386,7 @@ class InitCliTests(InitBase):
                 "--package",
                 str(self.package),
                 "--template-dev",
-                "backend",
+                "dev-standard",
                 "--template-prd",
                 "prd-standard",
             ],
@@ -466,13 +466,16 @@ class InitTests(InitBase):
             self.make_request(
                 template_dev=None,
                 template_prd=None,
-                template="BACKEND,prd-standard",
+                template="DEV-STANDARD,prd-standard",
             )
         )
 
-        self.assertEqual(chosen["selected"]["dev"], "backend@2.0")
+        self.assertEqual(chosen["selected"]["dev"], "dev-standard@1.0")
         self.assertEqual(chosen["selected"]["prd"], "prd-standard@1.0")
-        self.assertIn('dev: "backend@2.0"', (self.project / "schema.yaml").read_text())
+        self.assertIn(
+            'dev: "dev-standard@1.0"',
+            (self.project / "schema.yaml").read_text(encoding="utf-8"),
+        )
 
         prd_only = init.init(
             self.make_request(
@@ -488,11 +491,11 @@ class InitTests(InitBase):
             self.make_request(
                 template_dev=None,
                 template_prd=None,
-                template="frontend@2",
+                template="dev-standard@1",
                 dry_run=True,
             )
         )
-        self.assertEqual(version_prefix["selected"]["dev"], "frontend@2.0")
+        self.assertEqual(version_prefix["selected"]["dev"], "dev-standard@1.0")
 
     def test_unified_template_unknown_blocked(self) -> None:
         with self.assertRaises(Blocked) as blocked:
@@ -513,7 +516,7 @@ class TemplateSelectionTests(InitBase):
         "\n"
         "templates:\n"
         '  prd: "prd-standard@1.0"   # 已定\n'
-        '  dev: "backend@2.0"\n'
+        "  dev: null\n"
         "  test: null\n"
         "\n"
         "params:\n"
@@ -539,7 +542,7 @@ class TemplateSelectionTests(InitBase):
         path = self.write_schema(self.SNAPSHOT_SCHEMA)
 
         result = init.init(
-            self.make_request(template_dev="frontend@2.0", template_prd=None)
+            self.make_request(template_dev="dev-standard@1.0", template_prd=None)
         )
 
         actions = {item["name"]: item["action"] for item in result["configs"]}
@@ -549,7 +552,7 @@ class TemplateSelectionTests(InitBase):
             "已有 schema 且显式选择模板时必须走增量更新",
         )
         expected = self.SNAPSHOT_SCHEMA.replace(
-            '  dev: "backend@2.0"', '  dev: "frontend@2.0"'
+            "  dev: null", '  dev: "dev-standard@1.0"'
         )
         text = path.read_text(encoding="utf-8")
         self.assertEqual(text, expected, "只允许改动显式选择的 dev 行，其余逐字节一致")
@@ -564,7 +567,7 @@ class TemplateSelectionTests(InitBase):
 
     def test_template_update_is_idempotent(self) -> None:
         path = self.write_schema(self.SNAPSHOT_SCHEMA)
-        request = self.make_request(template_dev="frontend@2.0", template_prd=None)
+        request = self.make_request(template_dev="dev-standard@1.0", template_prd=None)
 
         init.init(request)
         again = init.init(request)
@@ -573,7 +576,7 @@ class TemplateSelectionTests(InitBase):
         self.assertEqual(actions[init.SCHEMA_TARGET], "keep")
         self.assertTrue(again["unchanged"], "同选择重跑必须幂等")
         self.assertIsNone(again["backup"])
-        self.assertIn('dev: "frontend@2.0"', path.read_text(encoding="utf-8"))
+        self.assertIn('dev: "dev-standard@1.0"', path.read_text(encoding="utf-8"))
 
     def test_existing_schema_without_selection_is_left_alone(self) -> None:
         path = self.write_schema(self.SNAPSHOT_SCHEMA)
@@ -600,19 +603,19 @@ class TemplateSelectionTests(InitBase):
             "  BATCH_MAX_FILES: 10\n"
         )
 
-        init.init(self.make_request(template_dev="backend@2.0", template_prd=None))
+        init.init(self.make_request(template_dev="dev-standard@1.0", template_prd=None))
 
         text = path.read_text(encoding="utf-8")
-        self.assertIn('  dev: "backend@2.0"\n', text, "块内缺失的键必须补进块内")
+        self.assertIn('  dev: "dev-standard@1.0"\n', text, "块内缺失的键必须补进块内")
         self.assertIn("  BATCH_MAX_FILES: 10", text, "块外内容不得改动")
-        self.assertLess(text.index('dev: "backend@2.0"'), text.index("params:"))
+        self.assertLess(text.index('dev: "dev-standard@1.0"'), text.index("params:"))
         self.assertIn('  prd: "prd-standard@1.0"', text, "已有键不得改动")
 
     def test_missing_templates_block_is_appended_for_selection(self) -> None:
         path = self.write_schema("version: 1\nparams:\n  BATCH_MAX_LOC: 900\n")
 
         result = init.init(
-            self.make_request(template_dev="backend@2.0", template_prd=None)
+            self.make_request(template_dev="dev-standard@1.0", template_prd=None)
         )
 
         actions = {item["name"]: item["action"] for item in result["configs"]}
@@ -623,7 +626,7 @@ class TemplateSelectionTests(InitBase):
         )
         text = path.read_text(encoding="utf-8")
         self.assertIn(
-            'templates:\n  dev: "backend@2.0"\n',
+            'templates:\n  dev: "dev-standard@1.0"\n',
             text,
             "缺块时必须在文末补出 templates 段并写入显式选择",
         )
@@ -634,7 +637,7 @@ class TemplateSelectionTests(InitBase):
         self.assertIsNotNone(result["backup"], "补块改动前必须先备份")
 
         again = init.init(
-            self.make_request(template_dev="backend@2.0", template_prd=None)
+            self.make_request(template_dev="dev-standard@1.0", template_prd=None)
         )
 
         self.assertTrue(again["unchanged"], "补块后同选择重跑必须幂等")
@@ -646,7 +649,7 @@ class TemplateSelectionTests(InitBase):
 
         with self.assertRaises(Blocked) as blocked:
             init.init(
-                self.make_request(template_dev="backend@2.0", template_prd=None)
+                self.make_request(template_dev="dev-standard@1.0", template_prd=None)
             )
 
         self.assertIn(
@@ -681,17 +684,17 @@ class InitTtyTests(InitBase):
         patched = tty_guide.guide(
             error,
             args,
-            stdin=TtyStream("prd-standard\nbackend\n"),
+            stdin=TtyStream("prd-standard\ndev-standard\n"),
             stdout=output,
         )
 
         self.assertIsNotNone(patched)
         assert patched is not None
         self.assertEqual(
-            patched.template, ["prd:prd-standard@1.0", "dev:backend@2.0"]
+            patched.template, ["prd:prd-standard@1.0", "dev:dev-standard@1.0"]
         )
         prompt = output.getvalue()
-        self.assertEqual(prompt.count("backend@2.0"), 1)
+        self.assertEqual(prompt.count("dev-standard@1.0"), 1)
         self.assertEqual(prompt.count("prd-standard@1.0"), 1)
         self.assertEqual(prompt.count("请选择"), 2)
         self.assertFalse(
@@ -703,7 +706,7 @@ class InitTtyTests(InitBase):
                 template_dev=None, template_prd=None, template=patched.template
             )
         )
-        self.assertEqual(completed["selected"]["dev"], "backend@2.0")
+        self.assertEqual(completed["selected"]["dev"], "dev-standard@1.0")
         self.assertEqual(completed["selected"]["prd"], "prd-standard@1.0")
         self.assertEqual(
             sorted(path.name for path in self.project.glob("*-flow-state.json")),
