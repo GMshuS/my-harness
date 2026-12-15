@@ -2,7 +2,7 @@
 
 内嵌 jsonschema 依赖链含编译扩展（rpds 为 cp312 产物），ABI 不匹配的解释器
 无法导入 configuration，此时整个文件按跳过处理；权威运行解释器为 CPython 3.12。
-基地与发现目录经 ZMCPZ_HARNESS_HOME 注入临时目录，绝不写真实主目录。
+基地与发现目录经 MY_HARNESS_HOME 注入临时目录，绝不写真实主目录。
 验收用例：test_doctor_blocks_on_manifest_hash_mismatch_exit_2。
 """
 

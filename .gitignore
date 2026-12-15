@@ -3,3 +3,9 @@ src/scripts/_vendor
 src/scripts/__pycache__
 src/tests/__pycache__
 src/skills/prompt-author-workspace
+# my-harness begin
+.my-harness/binding.json
+.my-harness/config.local.yaml
+.my-harness/runtime.local.json
+.my-harness/backups/
+# my-harness end

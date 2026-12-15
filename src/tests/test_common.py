@@ -28,7 +28,7 @@ class ShaTests(unittest.TestCase):
     """sha 的行为。"""
 
     def test_sha_matches_hashlib(self) -> None:
-        self.assertEqual(sha(b"zmcpz"), hashlib.sha256(b"zmcpz").hexdigest())
+        self.assertEqual(sha(b"my-harness"), hashlib.sha256(b"my-harness").hexdigest())
 
     def test_sha_is_sensitive_to_content(self) -> None:
         self.assertNotEqual(sha(b"a"), sha(b"b"))

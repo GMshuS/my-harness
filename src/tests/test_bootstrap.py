@@ -108,7 +108,7 @@ class BootstrapPathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with patch.dict(os.environ, {bootstrap.HOME_ENV: temp}):
                 self.assertEqual(
-                    bootstrap.base_dir(), (Path(temp) / ".zmcpz-harness").resolve()
+                    bootstrap.base_dir(), (Path(temp) / ".my-harness").resolve()
                 )
 
     def test_command_of_skips_value_flags(self) -> None:
@@ -129,7 +129,7 @@ class BootstrapTests(unittest.TestCase):
     """决策分流：venv 缺失、已就绪、引导安装与失败 reasonCode。"""
 
     def setUp(self) -> None:
-        self.base = Path(tempfile.gettempdir()) / "zmcpz-bootstrap-test"
+        self.base = Path(tempfile.gettempdir()) / "my-harness-bootstrap-test"
 
     def test_non_install_blocked_when_venv_missing(self) -> None:
         hooks, calls = make_hooks(exists=False)
@@ -206,7 +206,7 @@ class BootstrapDecisionTests(unittest.TestCase):
     """半坏 venv：install / update 对齐依赖，其他命令以依赖缺失阻断。"""
 
     def setUp(self) -> None:
-        self.base = Path(tempfile.gettempdir()) / "zmcpz-bootstrap-decision-test"
+        self.base = Path(tempfile.gettempdir()) / "my-harness-bootstrap-decision-test"
 
     def test_half_broken_venv_aligns_for_install_and_blocks_others(self) -> None:
         blocked_hooks, blocked_calls = make_hooks(exists=True, probe=False)
@@ -238,7 +238,7 @@ class VenvRebuildTests(unittest.TestCase):
     """venv 无 pip（对齐不可行）：install / update 重建 venv，其它命令仍阻断。"""
 
     def setUp(self) -> None:
-        self.base = Path(tempfile.gettempdir()) / "zmcpz-bootstrap-rebuild-test"
+        self.base = Path(tempfile.gettempdir()) / "my-harness-bootstrap-rebuild-test"
 
     def test_install_rebuilds_venv_when_alignment_fails(self) -> None:
         hooks, calls = make_hooks(
@@ -393,7 +393,7 @@ class BootstrapMainTests(unittest.TestCase):
     """main 入口：blocked 时输出单行协议 JSON。"""
 
     def test_blocked_emits_single_line_json(self) -> None:
-        base = Path(tempfile.gettempdir()) / "zmcpz-bootstrap-main-test"
+        base = Path(tempfile.gettempdir()) / "my-harness-bootstrap-main-test"
         hooks, _ = make_hooks(exists=False)
         buffer = io.StringIO()
         with (

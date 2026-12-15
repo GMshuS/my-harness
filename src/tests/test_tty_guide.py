@@ -203,7 +203,7 @@ class TemplateGuideTests(unittest.TestCase):
                         }
                     ],
                 },
-                "project": str(self.workspace / ".zmcpz-harness"),
+                "project": str(self.workspace / ".my-harness"),
             },
         )
 

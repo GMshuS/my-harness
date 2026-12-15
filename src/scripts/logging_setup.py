@@ -3,7 +3,7 @@
 设计口径（plan 功能 G / D15 / D19 / D20）：
 - 每行 JSONL 固定 ``{ts, level, run, op, phase, path, sha, status, durationMs}`` 九字段；
   ``run`` 为运行 id，与日志文件名 ``<operation>-<run-id>.jsonl`` 一致；
-- 日志文件位于 ``<用户级根>/.zmcpz-harness/logs/``，多个运行按 run-id 隔离；
+- 日志文件位于 ``<用户级根>/.my-harness/logs/``，多个运行按 run-id 隔离；
 - ``--log-level`` 同时控制 stderr 与文件阈值，默认 info；不引入 ``--quiet``；
 - 进度信息每阶段一行、不逐文件刷；写 stderr 时优先 UTF-8 字节流，兼容 Windows GBK 控制台；
 - 路径与状态文本中的 ``key=值`` 敏感片段（口令 / 令牌 / 密钥）统一脱敏后再落盘。
@@ -23,9 +23,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-BASE_DIR_NAME = ".zmcpz-harness"
+BASE_DIR_NAME = ".my-harness"
 LOGS_DIR_NAME = "logs"
-HOME_ENV = "ZMCPZ_HARNESS_HOME"
+HOME_ENV = "MY_HARNESS_HOME"
 
 DEFAULT_LEVEL = "info"
 LEVELS: dict[str, int] = {"debug": 10, "info": 20, "warn": 30, "error": 40}
@@ -84,7 +84,7 @@ def logs_dir(base: Path | str | None = None) -> Path:
     """返回结构化日志根目录。
 
     Args:
-        base: 用户级基地目录（含 ``.zmcpz-harness``）；为空时按环境变量解析。
+        base: 用户级基地目录（含 ``.my-harness``）；为空时按环境变量解析。
 
     Returns:
         ``<基地>/logs`` 路径（未创建）。

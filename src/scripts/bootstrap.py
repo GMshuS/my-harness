@@ -30,9 +30,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-BASE_DIR_NAME = ".zmcpz-harness"
+BASE_DIR_NAME = ".my-harness"
 VENV_DIR_NAME = ".venv"
-HOME_ENV = "ZMCPZ_HARNESS_HOME"
+HOME_ENV = "MY_HARNESS_HOME"
 REQUIREMENTS_NAME = "requirements.txt"
 HARNESS_NAME = "harness.py"
 
@@ -101,7 +101,7 @@ def base_dir() -> Path:
     """返回用户级基地目录（口径与 installation.base_dir 一致）。
 
     Returns:
-        ``<ZMCPZ_HARNESS_HOME 或 home>/.zmcpz-harness`` 的绝对路径。
+        ``<MY_HARNESS_HOME 或 home>/.my-harness`` 的绝对路径。
     """
     override = os.environ.get(HOME_ENV)
     root = Path(override) if override else Path.home()

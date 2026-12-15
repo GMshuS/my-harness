@@ -463,8 +463,8 @@ def build_parser() -> argparse.ArgumentParser:
         _action.default = argparse.SUPPRESS
 
     result = ProtocolParser(
-        prog="zmcpz-harness",
-        description="zmcpz-harness 命令入口：跨工具开发工作流框架的确定性辅助命令",
+        prog="my-harness",
+        description="my-harness 命令入口：跨工具开发工作流框架的确定性辅助命令",
         epilog=(
             "不可用命令：precheck-product、digest（设计保留，当前不实现）。\n"
             + EXIT_CODE_NOTE

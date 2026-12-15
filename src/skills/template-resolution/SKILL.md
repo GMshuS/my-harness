@@ -17,7 +17,7 @@ description: 当 agent 需要按模板定义产物格式/章节结构时必须�
 ## 步骤 1：解析（启动第 0 步，一次为准）
 
 ```text
-zmcpz-harness templates --kind <kind> --workspace <项目根> --json
+my-harness templates --kind <kind> --workspace <项目根> --json
   → effective 非空：记下 effectivePath，暂不加载全文
   → effective 为 null：列 candidates 让用户选一次（agent 不代选），记下选中候选的 path
   → 无候选 / effectivePath 缺失 / 全文加载失败：阻断，

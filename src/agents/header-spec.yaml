@@ -80,7 +80,7 @@ agents:
       level: docs_only
       edit:
         "*": deny
-        "**/.zmcpz-harness/**": allow
+        "**/.my-harness/**": allow
       bash:
         "*": allow
 
@@ -103,7 +103,7 @@ agents:
       level: docs_only
       edit:
         "*": deny
-        "**/.zmcpz-harness/**": allow
+        "**/.my-harness/**": allow
       bash:
         "*": allow
 
@@ -125,7 +125,7 @@ agents:
       level: docs_only
       edit:
         "*": deny
-        "**/.zmcpz-harness/**": allow
+        "**/.my-harness/**": allow
       bash:
         "*": allow
 
@@ -168,7 +168,7 @@ agents:
       level: docs_only
       edit:
         "*": ask
-        "**/.zmcpz-harness/**": allow
+        "**/.my-harness/**": allow
       bash:
         "*": allow
 

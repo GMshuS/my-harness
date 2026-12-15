@@ -1,4 +1,4 @@
 @echo off
-rem zmcpz-harness shortcut: forward to zmcpz-harness.cmd with the update operation.
-call "%~dp0zmcpz-harness.cmd" update %*
+rem my-harness shortcut: forward to my-harness.cmd with the update operation.
+call "%~dp0my-harness.cmd" update %*
 exit /b %ERRORLEVEL%

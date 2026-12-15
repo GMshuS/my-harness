@@ -4,7 +4,7 @@
 - 非 TTY 恒输出单行 JSON，保持 v1 输出契约 ``schemaVersion/operation/status/
   reasonCodes/data`` 不变，存量测试可继续 ``json.loads(stdout)``；
 - TTY 且未指定 ``--json`` 时输出 human 摘要，``--verbose`` 展开文件明细；
-- 环境变量 ``ZMCPZ_HARNESS_FORCE_JSON`` / ``NO_COLOR`` 提供强制 JSON 的逃生口，
+- 环境变量 ``MY_HARNESS_FORCE_JSON`` / ``NO_COLOR`` 提供强制 JSON 的逃生口，
   便于 CI 伪终端与无彩色终端使用。
 
 本模块只负责呈现，不判定业务结果；所有入参均由 harness.py 传入。
@@ -25,7 +25,7 @@ MODE_JSON = "json"
 MODE_HUMAN = "human"
 RENDER_MODES = (MODE_AUTO, MODE_JSON, MODE_HUMAN)
 
-FORCE_JSON_ENV = "ZMCPZ_HARNESS_FORCE_JSON"
+FORCE_JSON_ENV = "MY_HARNESS_FORCE_JSON"
 NO_COLOR_ENV = "NO_COLOR"
 TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 

@@ -15,9 +15,9 @@ SRC_DIR = Path(__file__).resolve().parents[1]
 HARNESS_PY = SRC_DIR / "scripts" / "harness.py"
 SCRIPTS_DIR = SRC_DIR / "scripts"
 ENTRY_FILES = (
-    "zmcpz-harness",
-    "zmcpz-harness.cmd",
-    "zmcpz-harness.ps1",
+    "my-harness",
+    "my-harness.cmd",
+    "my-harness.ps1",
     "install.cmd",
     "update.cmd",
     "uninstall.cmd",
@@ -58,7 +58,7 @@ def scanned_files() -> list[Path]:
                 continue
             if SKIPPED_DIR_NAMES & set(path.parts):
                 continue
-            if path.suffix in TEXT_SUFFIXES or path.name == "zmcpz-harness":
+            if path.suffix in TEXT_SUFFIXES or path.name == "my-harness":
                 files.append(path)
     return [path for path in files if path.is_file()]
 
@@ -147,7 +147,7 @@ class CliSubcommandTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         for name in SUBCOMMANDS:
             self.assertIn(name, completed.stdout, "总帮助缺少子命令： " + name)
-        self.assertIn("zmcpz-harness", completed.stdout)
+        self.assertIn("my-harness", completed.stdout)
         self.assertIn("precheck-product", completed.stdout, "不可用命令应在总帮助标注")
 
     def test_no_subcommand_prints_help_and_exit_0(self) -> None:
@@ -309,9 +309,9 @@ class LayoutGuardTests(unittest.TestCase):
 
     def test_entry_scripts_forward_to_scripts_harness_py(self) -> None:
         expected = {
-            "zmcpz-harness": "scripts/harness.py",
-            "zmcpz-harness.cmd": "scripts\\harness.py",
-            "zmcpz-harness.ps1": "scripts\\harness.py",
+            "my-harness": "scripts/harness.py",
+            "my-harness.cmd": "scripts\\harness.py",
+            "my-harness.ps1": "scripts\\harness.py",
         }
         for name, needle in expected.items():
             text = (SRC_DIR / name).read_text(encoding="utf-8")
@@ -321,9 +321,9 @@ class LayoutGuardTests(unittest.TestCase):
         for name, operation in SHORTCUTS.items():
             text = (SRC_DIR / name).read_text(encoding="utf-8")
             self.assertIn(
-                'call "%~dp0zmcpz-harness.cmd" ' + operation,
+                'call "%~dp0my-harness.cmd" ' + operation,
                 text,
-                name + " 必须转发到 zmcpz-harness.cmd 并带上对应操作",
+                name + " 必须转发到 my-harness.cmd 并带上对应操作",
             )
 
     def test_scripts_directory_stays_flat_import(self) -> None:
@@ -336,7 +336,7 @@ class LayoutGuardTests(unittest.TestCase):
 class EntryScriptTests(unittest.TestCase):
     """入口运行时定位：优先 .venv，系统解释器交给 bootstrap，不读 runtime.local.json。"""
 
-    MAIN_ENTRIES = ("zmcpz-harness", "zmcpz-harness.cmd", "zmcpz-harness.ps1")
+    MAIN_ENTRIES = ("my-harness", "my-harness.cmd", "my-harness.ps1")
 
     def test_scripts_target_venv_without_runtime_local(self) -> None:
         for name in ENTRY_FILES:
@@ -348,9 +348,9 @@ class EntryScriptTests(unittest.TestCase):
             text = (SRC_DIR / name).read_text(encoding="utf-8")
             self.assertIn(".venv", text, name + " 必须定位 .venv 解释器")
             self.assertIn("bootstrap.py", text, name + " 必须由 bootstrap 接管系统解释器")
-        sh_text = (SRC_DIR / "zmcpz-harness").read_text(encoding="utf-8")
+        sh_text = (SRC_DIR / "my-harness").read_text(encoding="utf-8")
         self.assertIn(".venv/bin/python", sh_text)
-        for name in ("zmcpz-harness.cmd", "zmcpz-harness.ps1"):
+        for name in ("my-harness.cmd", "my-harness.ps1"):
             text = (SRC_DIR / name).read_text(encoding="utf-8")
             self.assertIn(".venv\\Scripts\\python.exe", text)
 
@@ -358,14 +358,14 @@ class EntryScriptTests(unittest.TestCase):
         # 半坏 venv（有解释器但缺 yaml/jsonschema）必须落到 bootstrap 分支；
         # 系统解释器只做引导，其探测仍只校验版本（否则首装必然失败）。
         runtime_vars = {
-            "zmcpz-harness": "RUNTIME_PROBE",
-            "zmcpz-harness.cmd": "RUNTIME_PROBE",
-            "zmcpz-harness.ps1": "runtimeProbe",
+            "my-harness": "RUNTIME_PROBE",
+            "my-harness.cmd": "RUNTIME_PROBE",
+            "my-harness.ps1": "runtimeProbe",
         }
         venv_checks = {
-            "zmcpz-harness": '"$RUNTIME_PROBE"',
-            "zmcpz-harness.cmd": '"%RUNTIME_PROBE%"',
-            "zmcpz-harness.ps1": "-Code $runtimeProbe",
+            "my-harness": '"$RUNTIME_PROBE"',
+            "my-harness.cmd": '"%RUNTIME_PROBE%"',
+            "my-harness.ps1": "-Code $runtimeProbe",
         }
         for name, token in runtime_vars.items():
             text = (SRC_DIR / name).read_text(encoding="utf-8")

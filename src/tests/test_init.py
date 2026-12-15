@@ -1,7 +1,7 @@
 """init 用例：基地检测、骨架生成、四配置播种、模板候选、幂等与 force 覆盖。
 
 发布包用「真实 config 样例 + 模板库夹具 + 最小基地标记」构造；基地路径经
-ZMCPZ_HARNESS_HOME 注入临时目录，绝不写真实主目录。验收用例：
+MY_HARNESS_HOME 注入临时目录，绝不写真实主目录。验收用例：
 test_init_generates_four_configs_and_is_idempotent。
 """
 
@@ -412,7 +412,7 @@ class InitTests(InitBase):
         result = init.init(self.make_request())
 
         gitignore = self.project / init.GITIGNORE_NAME
-        self.assertTrue(gitignore.is_file(), "init 必须播种 zmcpz-harness/.gitignore")
+        self.assertTrue(gitignore.is_file(), "init 必须播种 my-harness/.gitignore")
         self.assertEqual(result["gitignore"]["action"], "create")
         self.assertEqual(Path(result["gitignore"]["path"]), gitignore)
         text = gitignore.read_text(encoding="utf-8")

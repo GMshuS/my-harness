@@ -1,6 +1,6 @@
 @echo off
-rem zmcpz-harness CMD entry: locate the .venv interpreter, forward to scripts\harness.py.
-rem Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe (3.11+ with
+rem my-harness CMD entry: locate the .venv interpreter, forward to scripts\harness.py.
+rem Resolution order: <home>\.my-harness\.venv\Scripts\python.exe (3.11+ with
 rem yaml/jsonschema; a half-broken venv falls through to bootstrap) -> py -3 / python +
 rem bootstrap.py. System interpreters only bootstrap, so their probe checks the version.
 rem ASCII only on purpose: a BOM-less UTF-8 batch file would be garbled in a GBK console.
@@ -16,17 +16,17 @@ set "PYARG="
 set "TARGET_PY=%HARNESS_PY%"
 
 if not exist "%HARNESS_PY%" (
-    echo zmcpz-harness: missing internal script %HARNESS_PY%, re-fetch the release package. 1>&2
+    echo my-harness: missing internal script %HARNESS_PY%, re-fetch the release package. 1>&2
     exit /b 1
 )
 if not exist "%BOOTSTRAP_PY%" (
-    echo zmcpz-harness: missing bootstrap script %BOOTSTRAP_PY%, re-fetch the release package. 1>&2
+    echo my-harness: missing bootstrap script %BOOTSTRAP_PY%, re-fetch the release package. 1>&2
     exit /b 1
 )
 
-set "HOME_ROOT=%ZMCPZ_HARNESS_HOME%"
+set "HOME_ROOT=%MY_HARNESS_HOME%"
 if not defined HOME_ROOT set "HOME_ROOT=%USERPROFILE%"
-set "BASE_DIR=%HOME_ROOT%\.zmcpz-harness"
+set "BASE_DIR=%HOME_ROOT%\.my-harness"
 set "VENV_PY=%BASE_DIR%\.venv\Scripts\python.exe"
 
 if exist "%VENV_PY%" (
@@ -44,7 +44,7 @@ if defined PYCMD goto :run
 call :probe python
 if defined PYCMD goto :run
 
-echo zmcpz-harness: no Python 3.11+ found; install one and run install to bootstrap. 1>&2
+echo my-harness: no Python 3.11+ found; install one and run install to bootstrap. 1>&2
 exit /b 1
 
 :run

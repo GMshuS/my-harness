@@ -23,7 +23,7 @@ manual_agents:
     agents_dir: agents
     settings_file: settings.json
     settings_agent_key: agent
-    author: zmcpz-harness
+    author: my-harness
     keywords: [custom-manual-agent]
   frontmatter:
     omit: [agentMode, enabled, enabledAutoRun, permissionMode]

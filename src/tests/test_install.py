@@ -3,7 +3,7 @@
 发布包用「复制真实 agents/adapters/templates + 最小 scripts 占位」构造：
 真实数据目录保证组装链路被真数据驱动，最小 scripts 不含旧版 `_vendor`
 （运行依赖已改由 `.venv` 承载，见任务 F-5）。版本文件由用例自建以保持解耦。
-基地与工具发现目录均通过 `ZMCPZ_HARNESS_HOME` 注入临时目录，绝不写真实主目录。
+基地与工具发现目录均通过 `MY_HARNESS_HOME` 注入临时目录，绝不写真实主目录。
 """
 
 from __future__ import annotations
@@ -763,7 +763,7 @@ class InstallVenvTests(unittest.TestCase):
     """install / update 运行时准备：建 venv、对齐依赖与 re-exec。"""
 
     def setUp(self) -> None:
-        self.base = Path(tempfile.gettempdir()) / "zmcpz-install-venv-test"
+        self.base = Path(tempfile.gettempdir()) / "my-harness-install-venv-test"
         self.package = SRC_DIR
 
     def make_hooks(

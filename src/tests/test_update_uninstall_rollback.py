@@ -1,7 +1,7 @@
 """update / uninstall / rollback 用例：冲突保护、回退、dry-run 与命令接线。
 
 复用 install 的发布包构造方式（真实 agents/adapters/templates + 最小 scripts + VERSION），
-基地与发现目录经 ZMCPZ_HARNESS_HOME 注入临时目录，绝不写真实主目录。
+基地与发现目录经 MY_HARNESS_HOME 注入临时目录，绝不写真实主目录。
 承接 E-1 的待补充：归属清单哈希、备份/快照结构、人工改动保留语义在此统一验证。
 """
 

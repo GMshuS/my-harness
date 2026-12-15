@@ -115,7 +115,7 @@
 
 容量阈值（单批次上限，三者取最先达限的）：**运行时读取，不写死数值**
 
-- 读取方式：`zmcpz-harness config resolve --workspace <项目根>` → 取 `effectiveParams`；
+- 读取方式：`my-harness config resolve --workspace <项目根>` → 取 `effectiveParams`；
   缺项或无项目配置时用下表缺省值（与产品缺省口径一致）
 - `BATCH_MAX_LOC`（最大 Δ代码量，行）：缺省 1500
 - `BATCH_MAX_FILES`（最大改动文件数）：缺省 20

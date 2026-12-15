@@ -2,7 +2,7 @@
 
 覆盖 plan §功能C 的 ``config link``：``--force`` 补齐、TTY 询问、非 TTY 跳过、
 ``--dry-run`` 不落盘、目录/入口缺失时跳过，以及命令层经 harness 分派的输出。
-基地路径一律经 ``ZMCPZ_HARNESS_HOME`` 注入临时目录，绝不写真实主目录。
+基地路径一律经 ``MY_HARNESS_HOME`` 注入临时目录，绝不写真实主目录。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ SKIP_REASON = "配置校验依赖 .venv 中的 jsonschema/PyYAML，请在项目 
 
 SRC_DIR = Path(__file__).resolve().parents[1]
 HARNESS_PY = SRC_DIR / "scripts" / "harness.py"
-HOME_ENV = "ZMCPZ_HARNESS_HOME"
+HOME_ENV = "MY_HARNESS_HOME"
 
 CONFIG_TEXT = """
 version: 1

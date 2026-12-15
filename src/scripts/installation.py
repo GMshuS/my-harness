@@ -3,8 +3,8 @@
 调用：``harness.py`` 的 ``install`` / ``update`` / ``uninstall`` / ``rollback`` 分派；
       ``doctor`` 复用 ``hash_issues`` 做归属一致性检查。
 输入：发布包根目录（``VERSION`` / ``agents`` / ``adapters`` / ``templates`` / ``scripts``）、
-      目标工具清单、``ZMCPZ_HARNESS_HOME``（用户级根，语义等价于用户主目录，未设时取
-      ``Path.home()``）、``ZMCPZ_HARNESS_TOOL_HOME``（工具发现目录的用户根，未设时同上）。
+      目标工具清单、``MY_HARNESS_HOME``（用户级根，语义等价于用户主目录，未设时取
+      ``Path.home()``）、``MY_HARNESS_TOOL_HOME``（工具发现目录的用户根，未设时同上）。
 输出：``install()`` → 安装摘要（版本 / 工具 / 基地 / 成品清单 / 降级 / 冲突 /
       备份路径 / 是否 dry-run）；``update()`` → 同 install 并附 ``mode=update``；
       ``uninstall()`` → 删除与保留清单；``rollback()`` → 恢复与删除清单。
@@ -46,7 +46,7 @@ from common import (
     sha,
 )
 
-BASE_DIR_NAME = ".zmcpz-harness"
+BASE_DIR_NAME = ".my-harness"
 VENV_DIR_NAME = ".venv"
 MANIFEST_NAME = "manifest.json"
 MAINTENANCE_NAME = "MAINTENANCE"
@@ -61,8 +61,8 @@ SCRIPTS_DIR_NAME = "scripts"
 HEADER_SPEC_NAME = "header-spec.yaml"
 HARNESS_MODULE = "harness.py"
 
-HOME_ENV = "ZMCPZ_HARNESS_HOME"
-TOOL_HOME_ENV = "ZMCPZ_HARNESS_TOOL_HOME"
+HOME_ENV = "MY_HARNESS_HOME"
+TOOL_HOME_ENV = "MY_HARNESS_TOOL_HOME"
 
 # 备份快照的两个根：基地与工具发现目录的用户根。
 ROOT_BASE = "base"
@@ -92,7 +92,7 @@ class InstallRequest:
         agents: 目标 agent 名或前缀；为空时组装 header-spec 声明的全部 agent。
         force: 覆盖人工改动过的受管文件与他人同名文件。
         dry_run: 只输出计划清单，不写任何文件（含备份）。
-        base: 基地目录（``~/.zmcpz-harness`` 本身）；为空时按环境变量解析。
+        base: 基地目录（``~/.my-harness`` 本身）；为空时按环境变量解析。
         tool_root: 工具发现目录的用户根（``~``）；为空时按环境变量解析。
     """
 
@@ -146,7 +146,7 @@ def user_root(explicit: Path | str | None = None) -> Path:
         explicit: 显式指定时原样使用（测试注入）。
 
     Returns:
-        用户级根的绝对路径：优先显式值，其次 ``ZMCPZ_HARNESS_HOME``，最后 ``Path.home()``。
+        用户级根的绝对路径：优先显式值，其次 ``MY_HARNESS_HOME``，最后 ``Path.home()``。
     """
     if explicit is not None:
         return Path(explicit).resolve()
@@ -158,7 +158,7 @@ def base_dir() -> Path:
     """返回用户级基地目录。
 
     Returns:
-        ``<用户级根>/.zmcpz-harness`` 的绝对路径（未创建）。
+        ``<用户级根>/.my-harness`` 的绝对路径（未创建）。
     """
     return user_root() / BASE_DIR_NAME
 
@@ -167,7 +167,7 @@ def tool_home() -> Path:
     """返回工具发现目录的用户根。
 
     Returns:
-        优先 ``ZMCPZ_HARNESS_TOOL_HOME``，否则与基地使用同一用户级根，
+        优先 ``MY_HARNESS_TOOL_HOME``，否则与基地使用同一用户级根，
         保证只注入一个变量即可让测试完全不触碰真实主目录。
     """
     override = os.environ.get(TOOL_HOME_ENV)

@@ -42,7 +42,7 @@
 
 ### 2.0 启动前置检查（每次启动先做，一次为准）
 
-1. 配置缺位：项目级 `.zmcpz-harness/` 不存在 → 提示先 `zmcpz-harness init`（不代建、不猜路径），阻断
+1. 配置缺位：项目级 `.my-harness/` 不存在 → 提示先 `my-harness init`（不代建、不猜路径），阻断
 2. 模板解析：调用 `template-resolution` skill，传入 `kind=dev`；按 skill 返回的 `effectivePath` 在成文前加载全文（§4）。缺失即阻断，不进入设计。
 
 ### 2.1 启动感知
@@ -59,7 +59,7 @@
 2. 已有产物：读 `$DOC_PATH/dev-design.md`，供 §2.2 判定模式
 3. 项目现状：根目录结构与关键文件、语言与构建系统、`AGENTS.md`（如存在）的约定
 4. 近期活动：`git status --short` / `git log --oneline -10` / `git branch --show-current`；失败或非 Git 仓库时静默跳过
-5. 知识来源：按 §2.6 执行 `zmcpz-harness config resolve --workspace <项目根> --json`
+5. 知识来源：按 §2.6 执行 `my-harness config resolve --workspace <项目根> --json`
 
 > 感知结果只在讨论中自然引用，不复述成清单。
 
@@ -138,12 +138,12 @@
 `$DOC_PATH/dev-flow-state.json`（字段表见 §3.2）由本 agent 保证落盘：
 
 - 已存在：只改 `stage` / `status` / `revision` / `time.updatedAt` 四个字段；其余字段（`schema` / `feature` / `docPath` / `iteration`）保持原值，本 agent 只读
-- 不存在：创建文件并按 §3.2 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: .zmcpz-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
+- 不存在：创建文件并按 §3.2 写全字段——`schema: dev-flow-state/v1`、`feature: <name>`、`docPath: .my-harness/<name>/`、`stage: dev-design`、`status: awaiting-confirm`、`revision: 1`、`iteration: 0`、`time: {createdAt: now, updatedAt: now}`
 - 写入时机：一次性成文落笔后（§4.1 / §4.2）；被环境阻断时 `status=blocked`
 
 ### 2.6 知识库检索协议（先查后问）
 
-1. 解析来源：`zmcpz-harness config resolve --workspace <项目根> --json`，取 `config.knowledgeSources[]`（`id` / `entry` / `version` / 绝对 `localPath`）与 `fieldSources`
+1. 解析来源：`my-harness config resolve --workspace <项目根> --json`，取 `config.knowledgeSources[]`（`id` / `entry` / `version` / 绝对 `localPath`）与 `fieldSources`
 2. 跳过不可用来源：`localPath` 缺失或目录不可达时警告一句并跳过该 source，记一条未决问题：知识库未接入：<id>（原因）
 3. 读索引再定位：先读 `<localPath>/<entry>` 索引，按设计主题关键词匹配章节或文件，再读命中文件
 4. 命中必回引：`kb:<id>/<路径> @v<N>`（`N` 取 `config.yaml` 声明的 `version`），并在讨论中展示出处与摘要
@@ -163,7 +163,7 @@
 |---|---|---|---|
 | `schema` | string | 固定 `dev-flow-state/v1` | 初始化方 / 本 agent（新建时） |
 | `feature` | string | 需求名（kebab-case） | 初始化方 / 本 agent（新建时） |
-| `docPath` | string | `.zmcpz-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
+| `docPath` | string | `.my-harness/<feature>/` | 初始化方 / 本 agent（新建时） |
 | `stage` | string | 当前阶段；本 agent 只写 `dev-design` | 当前 agent / 调度方 |
 | `status` | enum | `running│awaiting-confirm│confirmed│blocked│cancelled│done` | 当前 agent / 调度方 |
 | `revision` | int | `dev-design.md` 修订轮次（镜像） | 本 agent |
@@ -207,7 +207,7 @@
 - 命中即停，记录需求名来源（供对账）
 - 类型 A 优先沿用产品侧名称的语义：产品已有稳定名称时按其语义生成 kebab-case 基础名，再套统一格式
 - `name` = 带前缀的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致
-- `$DOC_PATH` = `.zmcpz-harness/<需求名>/`（项目级骨架由 `zmcpz-harness init` 建立）
+- `$DOC_PATH` = `.my-harness/<需求名>/`（项目级骨架由 `my-harness init` 建立）
 
 成文与保存：
 

@@ -229,9 +229,9 @@ class WorkflowAgentBaselineTests(unittest.TestCase):
         for path in sorted(AGENTS_DIR.glob("*.md")):
             with self.subTest(agent=path.stem):
                 self.assertEqual(
-                    re.findall(r"(?<![.\w])zmcpz-harness/", path.read_text(encoding="utf-8")),
+                    re.findall(r"(?<![.\w])my-harness/", path.read_text(encoding="utf-8")),
                     [],
-                    "agent 正文不得把产物目录写成无点的 zmcpz-harness/",
+                    "agent 正文不得把产物目录写成无点的 my-harness/",
                 )
 
     def test_level_bodies_use_dev_flow_state(self) -> None:

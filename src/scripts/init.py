@@ -10,7 +10,7 @@
 流程（对应 design「init」与 plan 功能 F）：
     1. 检测基地已装：``<基地>/manifest.json`` 须登记 ``assembly`` 且 ``<基地>/.venv``
        存在，否则阻断；
-    2. 建骨架目录 ``<工作区>/.zmcpz-harness/``；
+    2. 建骨架目录 ``<工作区>/.my-harness/``；
     3. 从发布包 ``config/*.example.yaml`` 与 ``config/schema.json`` 播种四配置，
        已存在不覆盖，``--force`` 才覆盖并先备份；
     4. 写项目配置目录下的 ``.gitignore``（含 ``config.local.yaml``；已存在则按行合并、幂等）；
@@ -46,7 +46,7 @@ from common import Blocked, DecisionRequired, save, sha
 
 # 与 configuration.PROJECT_DIR_NAME 保持一致：此处独立定义，避免导入 configuration
 # （其依赖 jsonschema，由基地 .venv 提供），测试守护两处取值相同。
-PROJECT_DIR_NAME = ".zmcpz-harness"
+PROJECT_DIR_NAME = ".my-harness"
 CONFIG_DIR_NAME = "config"
 TEMPLATES_DIR_NAME = "templates"
 
@@ -63,7 +63,7 @@ SCHEMA_JSON_TARGET = "schema.json"
 # init 维护的项目配置目录 .gitignore：只兜 config.local.yaml（个人本机路径不入库）。
 GITIGNORE_NAME = ".gitignore"
 GITIGNORE_LINES = ("config.local.yaml",)
-GITIGNORE_HEADER = "# 由 zmcpz-harness init 维护：个人本机配置不入库。"
+GITIGNORE_HEADER = "# 由 my-harness init 维护：个人本机配置不入库。"
 
 TEMPLATE_KINDS = ("prd", "dev", "test")
 SELECTABLE_KINDS = ("prd", "dev")
@@ -93,7 +93,7 @@ class InitRequest:
     """init 的入参。
 
     Attributes:
-        workspace: 项目工作区根目录（骨架建在其下的 ``.zmcpz-harness/``）。
+        workspace: 项目工作区根目录（骨架建在其下的 ``.my-harness/``）。
         package: 发布包根目录，提供 ``config/`` 样例与 ``templates/`` 模板库。
         template: 统一模板选择（字符串、逗号串或序列）；每项可为 ``名称`` /
             ``名称@版本`` / ``类别:名称`` / ``类别:名称@版本``，类别取 prd / dev。

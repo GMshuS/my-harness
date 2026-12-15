@@ -1,4 +1,4 @@
 @echo off
-rem zmcpz-harness shortcut: forward to zmcpz-harness.cmd with the uninstall operation.
-call "%~dp0zmcpz-harness.cmd" uninstall %*
+rem my-harness shortcut: forward to my-harness.cmd with the uninstall operation.
+call "%~dp0my-harness.cmd" uninstall %*
 exit /b %ERRORLEVEL%

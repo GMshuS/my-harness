@@ -2,7 +2,7 @@
 
 发布包用「复制真实 agents/adapters/templates/skills + 最小 scripts 占位」构造：
 真实随包 skill 与 4 份 manifest 保证目录通路被真数据驱动。基地与发现目录经
-ZMCPZ_HARNESS_HOME 注入临时目录，绝不写真实主目录。
+MY_HARNESS_HOME 注入临时目录，绝不写真实主目录。
 
 架构：canonical 在 ~/.agents/skills/<name>/（harness 管理，唯一真相源）；
 opencode/codebuddy/claude-code 用 link 指向 canonical；codex 为 canonical 模式直接读。

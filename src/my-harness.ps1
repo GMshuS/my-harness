@@ -1,5 +1,5 @@
-# zmcpz-harness PowerShell entry: prefer the .venv interpreter, forward to scripts\harness.py.
-# Resolution order: <home>\.zmcpz-harness\.venv\Scripts\python.exe (3.11+ with yaml/jsonschema;
+# my-harness PowerShell entry: prefer the .venv interpreter, forward to scripts\harness.py.
+# Resolution order: <home>\.my-harness\.venv\Scripts\python.exe (3.11+ with yaml/jsonschema;
 # a half-broken venv falls through to bootstrap) -> py -3 / python + bootstrap.py.
 # System interpreters only bootstrap, so their probe checks the version only.
 # ASCII only on purpose: PowerShell reads BOM-less scripts as ANSI, so Chinese text would be
@@ -14,11 +14,11 @@ $probe = 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 $runtimeProbe = 'import sys, yaml, jsonschema; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
 
 if (-not (Test-Path -LiteralPath $harnessPy -PathType Leaf)) {
-    [Console]::Error.WriteLine("zmcpz-harness: missing internal script $harnessPy, re-fetch the release package.")
+    [Console]::Error.WriteLine("my-harness: missing internal script $harnessPy, re-fetch the release package.")
     exit 1
 }
 if (-not (Test-Path -LiteralPath $bootstrapPy -PathType Leaf)) {
-    [Console]::Error.WriteLine("zmcpz-harness: missing bootstrap script $bootstrapPy, re-fetch the release package.")
+    [Console]::Error.WriteLine("my-harness: missing bootstrap script $bootstrapPy, re-fetch the release package.")
     exit 1
 }
 
@@ -33,9 +33,9 @@ function Test-PythonCandidate {
     return ($LASTEXITCODE -eq 0)
 }
 
-$homeRoot = $env:ZMCPZ_HARNESS_HOME
+$homeRoot = $env:MY_HARNESS_HOME
 if (-not $homeRoot) { $homeRoot = $env:USERPROFILE }
-$baseDir = Join-Path $homeRoot '.zmcpz-harness'
+$baseDir = Join-Path $homeRoot '.my-harness'
 $venvPy = Join-Path $baseDir '.venv\Scripts\python.exe'
 
 $python = $null
@@ -62,7 +62,7 @@ if (-not $python) {
 }
 
 if (-not $python) {
-    [Console]::Error.WriteLine('zmcpz-harness: no Python 3.11+ found; install one and run install to bootstrap.')
+    [Console]::Error.WriteLine('my-harness: no Python 3.11+ found; install one and run install to bootstrap.')
     exit 1
 }
 

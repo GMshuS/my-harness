@@ -141,7 +141,7 @@ clarify ──七要素逐条确认──▶ draft ──按模板成稿──�
 
 素材检索**先查知识库、再问用户**：查不到的才提问，不把可查项抛给用户。
 
-1. **解析来源**：`zmcpz-harness config resolve --workspace <项目根> --json`，取
+1. **解析来源**：`my-harness config resolve --workspace <项目根> --json`，取
    `config.knowledgeSources[]`（`id` / `entry` / `version` / 绝对 `localPath`）与 `fieldSources`；
 2. **跳过不可用来源**：`localPath` 缺失或目录不可达时警告一句并跳过该 source（不阻断流程），
    在「知识库查阅记录」里记「未接入：<id>（原因）」；
