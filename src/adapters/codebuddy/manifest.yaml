@@ -28,6 +28,12 @@ manual_agents:
   frontmatter:
     omit: [agentMode, enabled, enabledAutoRun, permissionMode]
   enabled_hint: "<name>@manual-agents"
+  marketplace:
+    manifest_dir: .codebuddy-plugin
+    manifest_file: marketplace.json
+    name: manual-agents
+    description: Manual agents marketplace (local)
+    source_prefix: ./plugins/
 
 # skill 发现目录：CodeBuddy 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:

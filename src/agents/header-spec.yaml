@@ -41,6 +41,7 @@ agents:
     name: prd-flow
     description: 产品需求澄清、草稿与评审，产出 prd.md（SSOT）与 clarify/prd-review 过程件
     mode: primary
+    dualRegister: true
     temperature: 0.5
     tools:
       read: true
@@ -198,6 +199,7 @@ agents:
     name: bugfix-flow
     description: 完整 Bug 修复流程：分析根因 → 方案确认 → 执行修复 → 编译验证 → 生成提交信息 → 总结交付
     mode: primary
+    dualRegister: true
     temperature: 0.3
     tools:
       read: true

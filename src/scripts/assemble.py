@@ -46,6 +46,8 @@ LINK_KIND = "link"
 FRONTMATTER_DELIMITER = "---"
 BODY_HEAD_SEPARATOR = "\n\n"
 BODY_FRONTMATTER_MARK = "---"
+# CodeBuddy manual 插件市场注册产品：共享可变文件，读现有+幂等合并，不纳入哈希归属。
+MANUAL_MARKETPLACE_KIND = "manual-marketplace"
 
 # 成品必备字段：description 恒必填；name 仅在 manifest 的 field_map 声明时必填
 # （OpenCode V2 由文件路径推导 agent ID，成品不再写 name）。
@@ -220,6 +222,74 @@ def assemble_all(
             )
         )
     return products
+
+
+def assemble_manual_marketplace(
+    manifest: dict[str, Any],
+    header_spec: dict[str, Any],
+    products: list[dict[str, Any]],
+    home: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """把本轮 dualRegister 插件幂等注册进 CodeBuddy marketplace.json。
+
+    读取现有文件（存在且结构合法则复用顶层字段与 plugins[]，否则用骨架），
+    对本轮该工具下的每个 manualAgent 按 name upsert，保留其它条目不被覆盖。
+    """
+    declared = (manifest.get("manual_agents") or {}).get("marketplace")
+    if not adapters.manual_agents_supported(manifest) or not isinstance(declared, dict):
+        return None
+    tool = str(manifest.get("tool"))
+    agents = sorted(
+        {
+            str(product["manualAgent"])
+            for product in products
+            if product.get("manualAgent") and product.get("tool") == tool
+        }
+    )
+    if not agents:
+        return None
+    path = adapters.manual_marketplace_file(manifest, home)
+    payload: dict[str, Any] = {
+        "name": str(declared.get("name") or "manual-agents"),
+        "description": str(
+            declared.get("description") or "Manual agents marketplace (local)"
+        ),
+        "plugins": [],
+    }
+    if path.is_file():
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(current, dict) and isinstance(current.get("plugins"), list):
+                payload = {
+                    "name": str(current.get("name") or payload["name"]),
+                    "description": str(
+                        current.get("description") or payload["description"]
+                    ),
+                    "plugins": [
+                        entry for entry in current["plugins"] if isinstance(entry, dict)
+                    ],
+                }
+        except (OSError, json.JSONDecodeError):
+            pass  # 损坏或不可读时以骨架重建，避免阻断安装
+    by_name = {str(entry.get("name")): entry for entry in payload["plugins"]}
+    prefix = str(declared.get("source_prefix") or "./plugins/")
+    roles = header_spec.get("agents") or {}
+    for agent in agents:
+        by_name[agent] = {
+            "name": agent,
+            "source": prefix + agent,
+            "description": str((roles.get(agent) or {}).get("description") or ""),
+        }
+    payload["plugins"] = [by_name[name] for name in sorted(by_name)]
+    return {
+        "agent": "manual-marketplace",
+        "tool": tool,
+        "path": path,
+        "content": _json_text(payload),
+        "downgrades": [],
+        "kind": MANUAL_MARKETPLACE_KIND,
+        "shared": True,
+    }
 
 
 def read_body(agent: str, agents_dir: Path | str | None = None) -> str:

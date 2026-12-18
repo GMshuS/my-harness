@@ -410,6 +410,17 @@ def manual_agents_dir(
     return Path(text)
 
 
+def manual_marketplace_file(
+    manifest: dict[str, Any], home: Path | str | None = None
+) -> Path:
+    """解析 CodeBuddy manual 插件市场注册文件（marketplace.json）路径。"""
+    declared = (manifest.get("manual_agents") or {}).get("marketplace")
+    if not isinstance(declared, dict):
+        raise Blocked("adapter_missing_field: manual_agents.marketplace")
+    base = manual_agents_dir(manifest, "user", home).parent
+    return base / str(declared["manifest_dir"]) / str(declared["manifest_file"])
+
+
 def skill_supported(manifest: dict[str, Any]) -> bool:
     """判断工具是否有原生 skill 发现目录。
 
@@ -530,6 +541,14 @@ def _validate_manual_agents(manifest: dict[str, Any]) -> None:
         raise Blocked("adapter_invalid_manifest: manual_agents.frontmatter.omit")
     if "enabled_hint" in declared and not isinstance(declared["enabled_hint"], str):
         raise Blocked("adapter_invalid_manifest: manual_agents.enabled_hint")
+    marketplace = declared.get("marketplace")
+    if marketplace is not None:
+        if not isinstance(marketplace, dict):
+            raise Blocked("adapter_invalid_manifest: manual_agents.marketplace")
+        for key in ("manifest_dir", "manifest_file", "name", "source_prefix"):
+            value = marketplace.get(key)
+            if not isinstance(value, str) or not value:
+                raise Blocked("adapter_missing_field: manual_agents.marketplace." + key)
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

@@ -221,6 +221,11 @@ class ManifestMappingTests(unittest.TestCase):
         self.assertEqual(manual["roleFlag"], "dualRegister")
         self.assertNotIn("subagentMode", manual)
         self.assertEqual(codebuddy["fixed"], {})
+        marketplace = manual["marketplace"]
+        self.assertEqual(marketplace["manifest_file"], "marketplace.json")
+        self.assertEqual(marketplace["manifest_dir"], ".codebuddy-plugin")
+        self.assertEqual(marketplace["name"], "manual-agents")
+        self.assertEqual(marketplace["source_prefix"], "./plugins/")
         self.assertEqual(codebuddy["tools"]["names"]["read"], ["Read", "Glob", "Grep"])
         self.assertEqual(codebuddy["tools"]["names"]["skill"], ["Skill"])
         self.assertEqual(
@@ -239,7 +244,14 @@ class ManifestMappingTests(unittest.TestCase):
             for name, role in self.header_spec["agents"].items()
             if role.get("dualRegister") is True
         ]
-        self.assertEqual(dual, ["design-flow", "dev-flow"])
+        primary = [
+            name
+            for name, role in self.header_spec["agents"].items()
+            if role.get("mode") == "primary"
+        ]
+        self.assertEqual(
+            dual, primary, "所有 primary 角色都必须声明 dualRegister: true"
+        )
 
 
 class OpenCodeV2Tests(unittest.TestCase):

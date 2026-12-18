@@ -315,11 +315,62 @@ class CodeBuddyManualPluginTests(unittest.TestCase):
         self.assertEqual([product["agent"] for product in products], ["dev-flow-plan"])
 
     def test_non_dual_primary_keeps_manual_mode(self) -> None:
-        products = self.products("prd-flow")
+        header_spec = copy.deepcopy(self.header_spec)
+        header_spec["agents"]["prd-flow"].pop("dualRegister", None)
+        products = assemble.assemble_all(
+            self.manifest, header_spec, home=self.home, agents=["prd-flow"]
+        )
         self.assertEqual([product["agent"] for product in products], ["prd-flow"])
         fields = self.frontmatter(products[0]["content"])
         self.assertEqual(fields["agentMode"], "manual")
         self.assertFalse(any(product.get("manualAgent") for product in products))
+
+    def test_marketplace_product_registers_dual_plugin(self) -> None:
+        products = assemble.assemble_all(
+            self.manifest, self.header_spec, home=self.home, agents=["dev-flow"]
+        )
+        marketplace = assemble.assemble_manual_marketplace(
+            self.manifest, self.header_spec, products, self.home
+        )
+        self.assertIsNotNone(marketplace)
+        assert marketplace is not None
+        payload = json.loads(marketplace["content"])
+        self.assertEqual(
+            Path(marketplace["path"]),
+            self.home
+            / ".codebuddy"
+            / "manual-agents"
+            / ".codebuddy-plugin"
+            / "marketplace.json",
+        )
+        entry = next(e for e in payload["plugins"] if e["name"] == "dev-flow")
+        self.assertEqual(entry["source"], "./plugins/dev-flow")
+
+    def test_marketplace_merge_preserves_foreign_entries(self) -> None:
+        root = self.home / ".codebuddy" / "manual-agents" / ".codebuddy-plugin"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "marketplace.json").write_text(
+            json.dumps(
+                {
+                    "name": "manual-agents",
+                    "description": "keep me",
+                    "plugins": [{"name": "MyAgent", "source": "./plugins/MyAgent"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        products = assemble.assemble_all(
+            self.manifest, self.header_spec, home=self.home, agents=["dev-flow"]
+        )
+        marketplace = assemble.assemble_manual_marketplace(
+            self.manifest, self.header_spec, products, self.home
+        )
+        self.assertIsNotNone(marketplace)
+        assert marketplace is not None
+        payload = json.loads(marketplace["content"])
+        names = {entry["name"] for entry in payload["plugins"]}
+        self.assertTrue({"MyAgent", "dev-flow"}.issubset(names))
+        self.assertEqual(payload["description"], "keep me")
 
 
 class AssembleGuardTests(unittest.TestCase):

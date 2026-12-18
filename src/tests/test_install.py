@@ -47,7 +47,7 @@ DUAL_AGENTS = tuple(
     for name, role in _HEADER_SPEC["agents"].items()
     if role.get("dualRegister") is True
 )
-CODEBUDDY_PRODUCT_COUNT = AGENT_COUNT + len(DUAL_AGENTS) * 3
+CODEBUDDY_PRODUCT_COUNT = AGENT_COUNT + len(DUAL_AGENTS) * 3 + 1
 ALL_PRODUCT_COUNT = AGENT_COUNT * (len(TOOLS) - 1) + CODEBUDDY_PRODUCT_COUNT
 
 
@@ -176,6 +176,18 @@ class InstallLayoutTests(InstallTestBase):
             self.assertTrue((plugin / ".codebuddy-plugin" / "plugin.json").is_file())
             self.assertTrue((plugin / "settings.json").is_file())
             self.assertTrue((plugin / "agents" / (agent + ".md")).is_file())
+        marketplace = json.loads(
+            (
+                self.home
+                / ".codebuddy"
+                / "manual-agents"
+                / ".codebuddy-plugin"
+                / "marketplace.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertTrue(
+            set(DUAL_AGENTS).issubset({entry["name"] for entry in marketplace["plugins"]})
+        )
         self.assertEqual(
             result["manualSteps"],
             [

@@ -719,6 +719,11 @@ def _assembly_products(
                 agents=selected,
             )
         )
+        marketplace = assemble.assemble_manual_marketplace(
+            manifest, header_spec, products, tool_root
+        )
+        if marketplace is not None:
+            products.append(marketplace)
     return products
 
 
@@ -845,6 +850,10 @@ def _plan_products(
         checksum = sha(str(product["content"]).encode("utf-8"))
         registered = (previous.get(product["tool"]) or {}).get(product["agent"])
         current = sha(path.read_bytes()) if path.is_file() else None
+        if product.get("shared"):
+            # 共享文件读现有+合并生成，与内容不一致即重写；不做哈希归属冲突判定。
+            planned.append({"product": product, "changed": current != checksum})
+            continue
         if current == checksum:
             planned.append({"product": product, "changed": False})
             continue
@@ -1232,6 +1241,8 @@ def _manifest_document(
         for tool, skills in ((previous or {}).get("skillsAssembly") or {}).items()
     }
     for product in products:
+        if product.get("shared"):
+            continue  # 共享文件不登记哈希归属，卸载不接管、doctor 不比对
         assembly.setdefault(str(product["tool"]), {})[str(product["agent"])] = {
             "path": str(product["path"]),
             "hash": sha(str(product["content"]).encode("utf-8")),
