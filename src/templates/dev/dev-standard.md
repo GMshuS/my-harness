@@ -19,7 +19,7 @@ schema: dev-design/v1
 |---|:---:|---|
 | `schema` | 是 | 固定 `dev-design/v1` |
 | `name` | 是 | `<YYYYMMDD>-req-<基础名>` 形式的 kebab-case 需求名，与 `$DOC_PATH` 目录名一致；供流程对账 |
-| `status` | 是 | `已确认` / `待补充`；判定字段，由人审查后改 `已确认`，agent 只写 `待补充` |
+| `status` | 是 | `已确认` / `待补充`；判定字段，成文默认 `待补充`，用户明确确认后由 agent 改为 `已确认`（未确认前不写 `已确认`） |
 | `source` | 是 | `用户确认` / `待用户确认` |
 | `inputType` | 是 | `prd` / `technical`；由启动判定写入，不事后改写 |
 | `template` | 是 | `dev-standard@1.0`，必须指向真实存在的本模板文件 |

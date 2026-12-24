@@ -307,6 +307,14 @@ class DesignFlowBodyTests(unittest.TestCase):
         self.assertIn("类型A 产品需求", body, "类型A 产品需求输入必须写明")
         self.assertIn("类型B 技术需求", body, "类型B 技术需求输入必须写明")
 
+    def test_design_flow_confirm_prompt_auto_updates_status(self) -> None:
+        body = read_body("design-flow")
+        self.assertIn("### 4.3 确认与回写", body, "必须有确认提示与回写规则")
+        self.assertIn("是否确认设计", body, "成文后必须提示用户确认")
+        self.assertIn("确认 / 通过 / 同意", body, "必须限定明确肯定语才视为确认")
+        self.assertIn("`status` 保持 `待补充`", body, "未确认前必须保持待补充")
+        self.assertIn("time.confirmedAt", body, "确认后必须同步 state 确认时间")
+
     def test_design_flow_has_structure_sections(self) -> None:
         body = read_body("design-flow")
         for heading in (
