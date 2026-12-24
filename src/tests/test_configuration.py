@@ -110,16 +110,37 @@ class ConfigurationResolveTests(unittest.TestCase):
                 "BATCH_MAX_LOC": 1500,
                 "BATCH_MAX_FILES": 20,
                 "BATCH_MAX_HOURS": 20,
-                "BATCH_MIN_LOC": 100,
             },
             "缺少 schema.yaml 时必须回落到打包口径缺省值",
         )
 
         self.write(configuration.DECLARATION_NAME, DECLARATION_TEXT)
         declared = configuration.resolve(self.workspace)["effectiveParams"]
-        self.assertEqual(declared["BATCH_MAX_HOURS"], 12, "schema.yaml.params 未覆盖缺省值")
-        self.assertEqual(declared["BATCH_MAX_LOC"], 1500, "未声明的参数必须保持缺省值")
-        self.assertEqual(declared["BATCH_MIN_LOC"], 100, "未声明的参数必须保持缺省值")
+        self.assertEqual(
+            declared,
+            {
+                "BATCH_MAX_LOC": 1500,
+                "BATCH_MAX_FILES": 20,
+                "BATCH_MAX_HOURS": 12,
+            },
+            "schema.yaml.params 必须覆盖缺省值且不引入废弃字段",
+        )
+
+    def test_legacy_batch_min_loc_is_accepted_and_ignored(self) -> None:
+        self.write(configuration.CONFIG_NAME, CONFIG_TEXT)
+        self.write(
+            configuration.DECLARATION_NAME,
+            "version: 1\nparams:\n  BATCH_MAX_HOURS: 12\n  BATCH_MIN_LOC: 80\n",
+        )
+
+        declared = configuration.resolve(self.workspace)["effectiveParams"]
+
+        self.assertNotIn(
+            "BATCH_MIN_LOC", declared, "存量废弃字段不得进入 effectiveParams"
+        )
+        self.assertEqual(
+            declared["BATCH_MAX_HOURS"], 12, "忽略废弃字段不得影响有效参数覆盖"
+        )
 
     def test_relative_paths_resolve_against_declaring_file(self) -> None:
         self.write(

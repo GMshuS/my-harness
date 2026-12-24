@@ -364,17 +364,21 @@ class DevPlanBodyTests(unittest.TestCase):
     def test_dev_plan_keeps_batch_rules_and_drops_design_sections(self) -> None:
         body = read_body("dev-flow-plan")
 
+        for rule in ("BATCH_MAX_LOC", "BATCH_MAX_FILES", "BATCH_MAX_HOURS"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, body, "批次容量上限必须保留")
         for rule in (
-            "BATCH_MAX_LOC",
-            "BATCH_MAX_FILES",
-            "BATCH_MAX_HOURS",
-            "BATCH_MIN_LOC",
+            "拓扑分层",
+            "相邻批次迭代合并",
+            "重复直到不存在可合法合并的相邻批次",
+            "超大任务兜底",
+            "任务拆解规则",
         ):
             with self.subTest(rule=rule):
-                self.assertIn(rule, body, "批次容量规则必须保留（含最小批次兜底）")
-        for rule in ("拓扑分层", "合并", "最小批次兜底", "超大任务兜底", "任务拆解规则"):
-            with self.subTest(rule=rule):
                 self.assertIn(rule, body, "批次与拆解规则必须保留")
+        self.assertIn("同批任务无依赖关系", body)
+        self.assertNotIn("BATCH_MIN_LOC", body, "最小批次门槛已移除")
+        self.assertNotIn("最小批次兜底", body, "最小批次兜底已移除")
         self.assertIn("config resolve", body, "容量阈值运行时读取，不写死数值")
         self.assertIn("1500", body, "缺省值口径必须写明")
 

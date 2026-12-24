@@ -16,7 +16,8 @@
     3. config.local.yaml 只能按 id 覆盖已声明来源的 ``localPath``；
        未知 id、越权字段、变更 version 一律阻断。
     4. 相对路径以声明它的配置文件所在目录解析（``localPath`` 输出为绝对路径）。
-    5. ``schema.yaml.params`` 覆盖 ``DEFAULT_PARAMS``，得到 4 个业务参数的最终值。
+    5. ``schema.yaml.params`` 覆盖 ``DEFAULT_PARAMS``，得到 3 个业务参数的最终值；
+       存量 ``BATCH_MIN_LOC`` 仅为兼容读取，不参与计算也不进入有效参数。
 
 副作用：``resolve`` / ``doctor`` 只读；``link`` 只写 ``config.local.yaml``，不联网、
       不 clone 仓库；来源可达性由 doctor 负责。
@@ -61,8 +62,10 @@ DEFAULT_PARAMS: dict[str, int] = {
     "BATCH_MAX_LOC": 1500,
     "BATCH_MAX_FILES": 20,
     "BATCH_MAX_HOURS": 20,
-    "BATCH_MIN_LOC": 100,
 }
+
+# 仅为兼容存量 schema.yaml 保留的字段；读取后忽略，不进入 effectiveParams。
+IGNORED_PARAMS = frozenset({"BATCH_MIN_LOC"})
 
 SOURCE_KEYS = ("knowledgeSources",)
 PATH_FIELDS = ("localPath",)
@@ -264,22 +267,30 @@ def merge(base: Any, local: Any) -> Any:
 
 
 def effective_params(declaration: dict[str, Any] | None = None) -> dict[str, int]:
-    """在缺省业务参数之上应用 ``schema.yaml.params``。
+    """在缺省业务参数之上应用 ``schema.yaml.params``，忽略废弃兼容字段。
 
     Args:
         declaration: 已校验的 schema.yaml 内容；为空时只用缺省值。
 
     Returns:
-        4 个业务参数的最终值。
+        3 个业务参数的最终值。
 
     Raises:
-        Blocked: 声明里出现未登记的参数键（由校验阶段拦截，此处兜底）。
+        Blocked: 声明里出现未登记且非兼容忽略的参数键（由校验阶段拦截，此处兜底）。
     """
-    params = dict(DEFAULT_PARAMS)
-    params.update((declaration or {}).get("params", {}))
-    unknown = set(params) - set(DEFAULT_PARAMS)
+    declared_params = (declaration or {}).get("params", {})
+    unknown = set(declared_params) - set(DEFAULT_PARAMS) - IGNORED_PARAMS
     if unknown:
         raise Blocked("unknown_param: " + ",".join(sorted(unknown)))
+
+    params = dict(DEFAULT_PARAMS)
+    params.update(
+        {
+            key: value
+            for key, value in declared_params.items()
+            if key not in IGNORED_PARAMS
+        }
+    )
     return params
 
 

@@ -85,7 +85,7 @@
         "BATCH_MIN_LOC": {
           "type": "integer",
           "minimum": 0,
-          "description": "最小批次兜底阈值（缺省 100）。"
+          "description": "已废弃的兼容字段；读取时忽略，不进入 effectiveParams，不参与批次计算。"
         }
       }
     },
