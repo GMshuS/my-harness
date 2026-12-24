@@ -16,7 +16,8 @@
 ### 2. 工作区准备
 
 获取当前日期 `$DATE`（格式 `YYYYMMDD`）。
-SET `$DOC_PATH` = ./bugfix-flow/$DATE/bugfix-$BUGFIX_ID
+续修已有 bug时，沿用已有目录作为 `$DOC_PATH`，不按当天日期新建；仅首次修复时按 `<YYYYMMDD>-bugfix-<BUGFIX_ID>` 新建。
+SET `$DOC_PATH` = ./docs/my-harness/$DATE-bugfix-$BUGFIX_ID
 创建目录 `$DOC_PATH`。
 
 ### 3. 状态恢复（优先）

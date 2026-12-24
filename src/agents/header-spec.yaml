@@ -82,6 +82,7 @@ agents:
       edit:
         "*": deny
         "**/.my-harness/**": allow
+        "**/docs/my-harness/**": allow
       bash:
         "*": allow
 
@@ -105,6 +106,7 @@ agents:
       edit:
         "*": deny
         "**/.my-harness/**": allow
+        "**/docs/my-harness/**": allow
       bash:
         "*": allow
 
@@ -127,6 +129,7 @@ agents:
       edit:
         "*": deny
         "**/.my-harness/**": allow
+        "**/docs/my-harness/**": allow
       bash:
         "*": allow
 
@@ -170,6 +173,7 @@ agents:
       edit:
         "*": ask
         "**/.my-harness/**": allow
+        "**/docs/my-harness/**": allow
       bash:
         "*": allow
 

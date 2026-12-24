@@ -50,9 +50,9 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 > 本步骤的操作 = 定位目录 + 读 frontmatter 键值。
 
 1. **定位 `$DOC_PATH`**：从 `dev-design.md` 反推；目录唯一来源为 design-flow / init 已建立的目录
-   - 上下文给出需求名 → 取 design-flow 的 `name`（`<YYYYMMDD>-req-<基础名>` 格式）作为目录名；格式不符则阻断并请用户给出准确目录名 → `$DOC_PATH = .my-harness/<需求名>/`
+   - 上下文给出需求名 → 取 design-flow 的 `name`（`<YYYYMMDD>-req-<基础名>` 格式）作为目录名；格式不符则阻断并请用户给出准确目录名 → `$DOC_PATH = docs/my-harness/<需求名>/`
    - 上下文给出 `dev-design.md` 路径 → 以其父目录为 `$DOC_PATH`
-   - 都未给出 → 列出 `.my-harness/` 下已有需求目录并询问用户确认
+   - 都未给出 → 列出 `docs/my-harness/` 下已有需求目录并询问用户确认
    - `$DOC_PATH` 或 `$DOC_PATH/dev-design.md` 不存在 → **阻断**：「设计产物不存在。请先完成 design-flow，人工确认后再启动 dev-flow」
 2. **校验设计已确认**：读 `$DOC_PATH/dev-design.md` frontmatter 的 `status`
    - `status: 已确认` → 通过
@@ -68,7 +68,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 > 本步骤的工具范围 = 读写 state 文件；项目结构由子 agent 自行决策。
 
 1. 确认功能名 `$FEATURE_NAME`：取 `dev-design.md` 的 `name` 或需求名，与 state 的 `feature` 比对；不一致 → **阻断**并上报差异
-2. **路径沿用前置校验结果**：`$DOC_PATH` 已在「前置校验」由 `dev-design.md` 反推得到；目录由 design-flow / init 建立
+2. **路径沿用前置校验结果**：`$DOC_PATH` 已在「前置校验」由 `dev-design.md` 反推得到；目录由 design-flow 创建
 3. **读取已有 state**：
    - state 已存在 → 直接使用，仅按流程推进 `stage` / `status` / `iteration` / `time`
    - state 不存在 → 生成初始 state（唯一一次新建）：
