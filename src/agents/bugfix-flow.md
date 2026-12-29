@@ -15,10 +15,7 @@
 
 ### 2. 工作区准备
 
-获取当前日期 `$DATE`（格式 `YYYYMMDD`）。
-续修已有 bug时，沿用已有目录作为 `$DOC_PATH`，不按当天日期新建；仅首次修复时按 `<YYYYMMDD>-bugfix-<BUGFIX_ID>` 新建。
-SET `$DOC_PATH` = ./docs/my-harness/$DATE-bugfix-$BUGFIX_ID
-创建目录 `$DOC_PATH`。
+SET `$DOC_PATH` = ./docs/my-harness/$DATE-bugfix-$BUGFIX_ID，创建目录 `$DOC_PATH`，其其中 $DATE 的格式为 `YYYYMMDD`；续修已有 bug时，沿用已有目录作为 `$DOC_PATH`，不按当天日期新建。
 
 ### 3. 状态恢复（优先）
 
@@ -168,12 +165,12 @@ $MODIFIED_FILES = []
 
 ### 步骤4：生成交付文档
 
-生成 5 段式提交信息并汇总交付文档：
+生成 4 段式提交信息并汇总交付文档：
 
 1. 生成提交信息：调用 `commit-msg-format` skill 生成 `$DOC_PATH/commit-msg.txt`；字段来源如下：
 
-   - 问题来源：`.flow-state.json` 的 `problem` 字段
-   - 修改原因：`fix-plan-v{$ATTEMPT}.md`「根因分析」段
+   - 标题：一句话概括问题与修复
+   - 修改原因：`fix-plan-v{$ATTEMPT}.md`「根因分析」段的核心结论（一句话）
    - 修改方案：同上「修改方案」段
    - 修改说明：同上「修改点列表」段，仅写业务描述
    - 测试建议：同上「影响范围」段
@@ -204,7 +201,7 @@ $MODIFIED_FILES = []
    ────────────────────────────────────────
     Bug 修复完成：bugfix-$BUGFIX_ID$ATTEMPT_TAG
 
-    问题来源：[commit-msg.txt 的问题来源]
+    摘要：[commit-msg.txt 的 {标题}]
     修改原因：[commit-msg.txt 的修改原因]
     修改：[$MODIFIED_FILES 个数] 个文件
 

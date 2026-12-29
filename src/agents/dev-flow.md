@@ -151,9 +151,9 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 ### 步骤4：交付成果
 
 1. 生成提交信息：调用 `commit-msg-format` skill 生成 `$DOC_PATH/commit-msg.txt`
-   骨架：`{type}: {标题}` / `需求概述：..`（单行）/ `修改原因：..`（单行）/ `修改方案：..`（单行）/ `修改说明：` 换行 `1) ..` / `测试建议：` 换行 `1) ..` / `--- MODIFIED FILES ---` / `- {相对路径}`
+   骨架：`{type}: {标题}`（一句话概括需求与方案）/ `修改原因：..`（单行）/ `修改方案：..`（单行）/ `修改说明：` 换行 `1) ..` / `测试建议：` 换行 `1) ..` / `--- MODIFIED FILES ---` / `- {相对路径}`
    - 以下均为原文摘录、不概括不改写：
-     - 需求概述 / 修改原因 / 修改方案：`$DOC_PATH/dev-plan.md` 的 `<!-- HANDOFF_START -->` / `<!-- HANDOFF_END -->` 标记段内三行键值原文
+     - 修改原因 / 修改方案：`$DOC_PATH/dev-plan.md` 的 `<!-- HANDOFF_START -->` / `<!-- HANDOFF_END -->` 标记段内两行键值原文
      - 修改说明：`$DOC_PATH/dev-plan.md`「任务拆解」段（面向业务）
      - 测试建议：`$DOC_PATH/dev-plan.md` 对应任务的验收条件
    - 改动文件清单：从 `$DOC_PATH/dev-code.md`「涉及文件」行 + 全部 `$DOC_PATH/bugfix-v*.md`「修改文件列表」段机械提取，合并去重
@@ -167,6 +167,7 @@ dev-flow 与子 agent 之间只通过文件传递业务字段。
 4. 完成交付
    - 以原子方式更新 state：`status=done`（`stage` 保持最后阶段 `dev-flow-code-review`）
    - 汇总交付最终成果，并列出 `$DOC_PATH/skipped_tasks.txt` 中的跳过任务（如有）
+   - 提示：「如需将本次 delta 规格归档进主规格，可调用 `archive-flow`（随时可执行，前置为 `dev-design.md.status=已确认`）」
 
 ## 状态文件生命周期
 
