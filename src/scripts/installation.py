@@ -70,6 +70,12 @@ ROOT_TOOL = "tool"
 # 全量卸载保留的目录：运行依赖、可追溯日志与手工回退快照。
 PRESERVED_DIR_NAMES = frozenset({VENV_DIR_NAME, BACKUPS_DIR_NAME, LOGS_DIR_NAME})
 FULL_UNINSTALL_HINT = "已保留 .venv，重装可直接复用；如需彻底清理请手动删除基地目录"
+# CodeBuddy 按「插件名/版本」缓存 manual 插件，且 directory 类型 marketplace 不自动刷新；
+# 版本号已随正文变化，但已安装的旧版本缓存仍需用户在 /plugin 面板刷新。
+MANUAL_CACHE_REFRESH_HINT = (
+    "manual 插件版本已随正文更新；若 CodeBuddy 仍加载旧内容，"
+    "请在 /plugin 面板对相应插件执行卸载后重装以刷新缓存"
+)
 UNSCOPED_UNINSTALL = "full"
 PARTIAL_UNINSTALL = "partial"
 UNINSTALL_SCOPES = (UNSCOPED_UNINSTALL, PARTIAL_UNINSTALL)
@@ -1059,7 +1065,14 @@ def _status_counts(items: list[dict[str, str]]) -> dict[str, int]:
 
 
 def _manual_steps(products: list[dict[str, Any]]) -> list[str]:
-    """汇总 manual 插件的手动启用提示（不写用户级 settings.json）。"""
+    """汇总 manual 插件的手动启用提示（不写用户级 settings.json）。
+
+    Args:
+        products: 本轮全部成品（含 manual 插件产品）。
+
+    Returns:
+        去重后的提示列表；存在 manual 插件时末尾追加一条缓存刷新提示。
+    """
     steps: list[str] = []
     for product in products:
         hint = str(product.get("enabledHint") or "")
@@ -1068,6 +1081,8 @@ def _manual_steps(products: list[dict[str, Any]]) -> list[str]:
         step = "在 ~/.codebuddy/settings.json 启用 " + hint
         if step not in steps:
             steps.append(step)
+    if steps:
+        steps.append(MANUAL_CACHE_REFRESH_HINT)
     return steps
 
 

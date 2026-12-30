@@ -39,7 +39,7 @@ EXTENSIONS = {
     "codex": ".toml",
 }
 PACKAGE_COPY_DIRS = ("agents", "adapters", "templates")
-AGENT_COUNT = 8
+AGENT_COUNT = 9
 VERSION_TEXT = "0.1.0"
 _HEADER_SPEC = adapters.load_header_spec()
 DUAL_AGENTS = tuple(
@@ -193,7 +193,8 @@ class InstallLayoutTests(InstallTestBase):
             [
                 "在 ~/.codebuddy/settings.json 启用 " + agent + "@manual-agents"
                 for agent in DUAL_AGENTS
-            ],
+            ]
+            + [installation.MANUAL_CACHE_REFRESH_HINT],
         )
 
         # 归属清单只存状态字段。

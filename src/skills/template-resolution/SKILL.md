@@ -1,6 +1,6 @@
 ---
 name: template-resolution
-description: 当 agent 需要按模板定义产物格式/章节结构时必须调用。统一"解析→选择→加载"协议，模板缺失即阻断、不兜底。输入 kind(prd|dev|test)，输出 effectivePath 与模板选择结果。
+description: 当 agent 需要按模板定义产物格式/章节结构时必须调用。统一"解析→选择→加载"协议，模板缺失即阻断、不兜底。输入 kind(prd|dev|spec|test)，输出 effectivePath 与模板选择结果。
 ---
 
 # 核心原则

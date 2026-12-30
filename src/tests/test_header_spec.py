@@ -1,4 +1,4 @@
-"""header-spec 用例：8 个 agent 的角色字段完整性、取值域与工具词汇一致性。"""
+"""header-spec 用例：9 个 agent 的角色字段完整性、取值域与工具词汇一致性。"""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ EXPECTED_AGENTS = {
     "dev-flow-code-review",
     "dev-flow-bugfix",
     "bugfix-flow",
+    "archive-flow",
 }
 ROLE_FIELDS = ("name", "description", "mode", "temperature", "tools", "permission")
 VALID_MODES = {"primary", "subagent"}

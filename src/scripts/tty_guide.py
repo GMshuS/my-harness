@@ -26,7 +26,7 @@ SRC_ROOT = Path(__file__).resolve().parent.parent
 KIND_TOOLS = "tools"
 KIND_TEMPLATE = "template"
 KINDS = (KIND_TOOLS, KIND_TEMPLATE)
-TEMPLATE_KINDS = ("prd", "dev")
+TEMPLATE_KINDS = ("prd", "dev", "spec")
 
 PROMPT_TOOLS = "请选择目标工具（序号或名称，逗号分隔；回车=全部）："
 PROMPT_AGENT = "请选择 agent（序号或名称，逗号分隔；回车=全部）："
@@ -253,7 +253,7 @@ def _missing_template_kinds(data: Mapping[str, Any]) -> list[str]:
         data: 决策元数据。
 
     Returns:
-        已登记且需要选择的类别列表（prd / dev）。
+        已登记且需要选择的类别列表（prd / dev / spec）。
     """
     raw = data.get("missing")
     if isinstance(raw, Sequence) and not isinstance(raw, str):

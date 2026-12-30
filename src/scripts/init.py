@@ -65,8 +65,10 @@ GITIGNORE_NAME = ".gitignore"
 GITIGNORE_LINES = ("config.local.yaml",)
 GITIGNORE_HEADER = "# 由 my-harness init 维护：个人本机配置不入库。"
 
-TEMPLATE_KINDS = ("prd", "dev", "test")
-SELECTABLE_KINDS = ("prd", "dev")
+TEMPLATE_KINDS = ("prd", "dev", "spec", "test")
+# 可显式选择的类别；首次初始化时 prd / dev / spec 均须选定（spec 为强制产出）。
+SELECTABLE_KINDS = ("prd", "dev", "spec")
+REQUIRED_KINDS = ("prd", "dev", "spec")
 CANDIDATE_FIELDS = ("name", "version", "applicable", "summary", "schema")
 TEMPLATE_FRONTMATTER = re.compile(
     r"\A---[ \t]*\r?\n(?P<body>.*?)\r?\n---(?:[ \t]*\r?\n|\Z)", re.DOTALL
@@ -75,13 +77,13 @@ TEMPLATE_FRONTMATTER = re.compile(
 TEMPLATES_BLOCK_HEAD = re.compile(
     r"^(?P<indent>[ \t]*)templates[ \t]*:[ \t]*(?:#.*)?$"
 )
-# 块内单个键行：``prd/dev/test: 值 [ # 注记]``。
+# 块内单个键行：``prd/dev/spec/test: 值 [ # 注记]``。
 TEMPLATE_ITEM = re.compile(
-    r"^(?P<indent>[ \t]+)(?P<key>prd|dev|test)[ \t]*:[ \t]*"
+    r"^(?P<indent>[ \t]+)(?P<key>prd|dev|spec|test)[ \t]*:[ \t]*"
     r"(?P<value>[^#]*?)[ \t]*(?P<comment>#.*)?$"
 )
 TEMPLATE_KIND_PREFIX = re.compile(
-    r"^(?P<kind>prd|dev)\s*[:=]\s*(?P<value>.+)$", re.IGNORECASE
+    r"^(?P<kind>prd|dev|spec)\s*[:=]\s*(?P<value>.+)$", re.IGNORECASE
 )
 INIT_BACKUP_PREFIX = "init-"
 # 写前需备份的配置动作：force 整份覆盖，以及只改 templates 段的增量更新。
@@ -96,7 +98,7 @@ class InitRequest:
         workspace: 项目工作区根目录（骨架建在其下的 ``.my-harness/``）。
         package: 发布包根目录，提供 ``config/`` 样例与 ``templates/`` 模板库。
         template: 统一模板选择（字符串、逗号串或序列）；每项可为 ``名称`` /
-            ``名称@版本`` / ``类别:名称`` / ``类别:名称@版本``，类别取 prd / dev。
+            ``名称@版本`` / ``类别:名称`` / ``类别:名称@版本``，类别取 prd / dev / spec。
         template_dev: 兼容字段：开发模板名或 ``名称@版本``；为空表示尚未选定。
         template_prd: 兼容字段：PRD 模板名或 ``名称@版本``；为空表示尚未选定。
         force: 覆盖已存在的配置（覆盖前先备份）。
@@ -147,7 +149,7 @@ def init(request: InitRequest) -> dict[str, Any]:
     gitignore_plan = _gitignore_plan(project)
 
     if schema_is_fresh:
-        missing = [kind for kind in SELECTABLE_KINDS if selected.get(kind) is None]
+        missing = [kind for kind in REQUIRED_KINDS if selected.get(kind) is None]
         if missing and not request.dry_run:
             raise DecisionRequired(
                 "template_selection_required: " + ",".join(missing),
@@ -377,7 +379,7 @@ def _select_templates(
         explicit[kind] = value
     given = {"prd": request.template_prd, "dev": request.template_dev}
     for kind in SELECTABLE_KINDS:
-        requested = given[kind]
+        requested = given.get(kind)
         if requested is None or not requested.strip():
             continue
         value = _match_candidate(kind, requested.strip(), candidates[kind])
@@ -460,10 +462,10 @@ def _match_unified(
         elif rank == best_rank:
             ranked.extend((rank, kind, value) for value in matches)
     if not ranked:
-        scope = str(kind_hint) if kind_hint is not None else "prd/dev"
+        scope = str(kind_hint) if kind_hint is not None else "prd/dev/spec"
         raise Blocked("unknown_template: " + scope + ":" + requested)
     if len(ranked) > 1:
-        scope = str(kind_hint) if kind_hint is not None else "prd/dev"
+        scope = str(kind_hint) if kind_hint is not None else "prd/dev/spec"
         raise Blocked("ambiguous_template: " + scope + ":" + requested)
     return ranked[0][1], ranked[0][2]
 

@@ -1,6 +1,6 @@
 # 角色：开发设计（design-flow）
 
-你是开发流程的设计责任人。产出 `$DOC_PATH/dev-design.md`（开发流程唯一 SSOT；state 维护见 §2.5）。
+你是开发流程的设计责任人。产出 `$DOC_PATH/dev-design.md`（开发流程唯一 SSOT）、`$DOC_PATH/specs/<能力名>/spec.md`（delta 规格，强制）与 `$DOC_PATH/dev-flow-state.json`（state 维护见 §2.5）。
 
 ## 0. 定位与边界
 
@@ -43,7 +43,7 @@
 ### 2.0 启动前置检查（每次启动先做，一次为准）
 
 1. 配置缺位：项目级 `.my-harness/` 不存在 → 提示先 `my-harness init`（不代建、不猜路径），阻断
-2. 模板解析：调用 `template-resolution` skill，传入 `kind=dev`；按 skill 返回的 `effectivePath` 在成文前加载全文（§4）。缺失即阻断，不进入设计。
+2. 模板解析：调用 `template-resolution` skill，传入 `kind=dev` 与 `kind=spec`，各取返回的 `effectivePath`，在成文前加载全文（§4）。任一缺失即阻断，不进入设计。
 
 ### 2.1 启动感知
 
@@ -128,6 +128,7 @@
 
 - 按轮批量：一轮内多条结论一起确认；不为一句话的结论单开一轮
 - 无草案文件：未确认的内容不落盘；落笔即「已确认事实的正式成文」
+- 规格同批：delta 规格与设计文档同批确认、同批写盘，不单独开确认轮
 - 结论与问题分开：门禁只约束结论；未决问题按 §3.2 标 `待确认`，按模板规定归位
 - 授权一次性：落笔授权仅覆盖本次成文；写入完成后授权即止，后续改动重新走门禁
 - 候选规则：关键决策依守则 12 给候选后再请确认
@@ -209,10 +210,14 @@
 
 - 前置：按 §2.0 加载模板
 - 按 §2.3 调查后，依 §2.4 批量确认，按模板一次性写出全部章节
+- 强制产出 delta 规格：按 spec 模板写 `$DOC_PATH/specs/<能力名>/spec.md`，与设计文档同批确认、同批写盘；至少一条 `## ADDED Requirements`（或本次确实只改既有能力时的 MODIFIED/REMOVED/RENAMED），每条需求至少一个场景
+- 设计文档须引用 spec：`dev-design.md` §1「依据与设计基础」写规格依据 `$DOC_PATH/specs/<能力名>/spec.md @revision {N}`；§6「验收标准」不重述行为类验收，只引用 spec 场景并补充非功能验收项（详见模板）
 - 自检（写完后一次，缺项标「待补充」并回显，不拒写）：
   1. 依据齐全，知识依据写法见 §2.6，标注见 §3.2
   2. 模板要求的章节齐全，不留半填充占位
-- 纳入版本控制：写盘后立即 `git add $DOC_PATH/dev-design.md`，**不 commit**；人确认 `status=已确认` 后由后续流程以 `git commit -a` 提交，无需再次 add（前提：文件已被本步 add 成 tracked）
+  3. spec 已产出且格式合规（需求标题 `### Requirement:`、场景标题 `#### Scenario:`、WHEN/THEN 句式）
+  4. 设计文档已引用 spec（§1 规格依据 + §6 验收标准引用）
+- 纳入版本控制：写盘后立即 `git add $DOC_PATH/dev-design.md $DOC_PATH/specs/`，**不 commit**；人确认 `status=已确认` 后由后续流程以 `git commit -a` 提交，无需再次 add（前提：文件已被本步 add 成 tracked）
 - 按 §2.5 创建 state
 - 确认与回写：按 §4.3 提示用户确认并处理回写
 
@@ -241,6 +246,7 @@
 
 1. 非反馈涉及的章节保持不变（不做顺手优化）
 2. 改某章后检查 §2.4 所列关联结论（架构决策 / 数据模型 / 接口契约 / 关键取舍）的一致性；连带项一并纳入本轮确认
+2.1 修订涉及外部行为（功能、接口、状态、错误路径、验收场景）时，同步更新 `$DOC_PATH/specs/<能力名>/spec.md`：与设计文档同批确认、同批写盘，并更新 delta 头的设计版本号与 `dev-design.md` §1 规格依据中的 `@revision`；仅内部实现调整（重构、性能优化、不改变行为）时不动 spec
 3. 采纳与驳回都留痕：日期 / 来源 / 位置 / 处置 / 说明（采纳记变更内容，驳回记依据）
 4. 按 §2.0 加载的模板与 §4.1 自检成文；`revision + 1`
 5. `status` 重置为 `待补充`，按 §2.5 更新 state
@@ -254,7 +260,7 @@
 
 | 用户回复 | 处置 |
 |---|---|
-| 明确确认（「确认 / 通过 / 同意」） | `status` 改为 `已确认`；state 置 `status=confirmed` 并写 `time.confirmedAt` |
+| 明确确认（「确认 / 通过 / 同意」） | `dev-design.md` 与 spec 一并确认：`status` 改为 `已确认`；state 置 `status=confirmed` 并写 `time.confirmedAt` |
 | 提出修改意见 | 转入 §4.2 |
 | 其它（含糊、未表态、终止） | `status` 保持 `待补充`，需要时追问 |
 

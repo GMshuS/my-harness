@@ -7,6 +7,7 @@ version: 1
 templates:
   prd: null
   dev: null
+  spec: null
   test: null
 
 # 业务参数：agent 运行时经 my-harness config resolve 读取 effectiveParams，缺省值如下。

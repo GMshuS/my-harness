@@ -21,8 +21,8 @@ from typing import Any
 
 from common import Blocked
 
-TEMPLATE_KINDS = ("prd", "dev", "test")
-SELECTABLE_KINDS = ("prd", "dev")
+TEMPLATE_KINDS = ("prd", "dev", "spec", "test")
+SELECTABLE_KINDS = ("prd", "dev", "spec")
 
 SOURCE_PROJECT = "project"
 SOURCE_GLOBAL = "global"
@@ -33,7 +33,7 @@ SCHEMA_TARGET = "schema.yaml"
 
 TEMPLATES_HEADER = re.compile(r"^(?P<indent>[ \t]*)templates:[ \t]*$")
 TEMPLATE_ENTRY = re.compile(
-    r"^(?P<indent>[ \t]*)(?P<key>prd|dev|test):[ \t]*(?P<value>.*?)[ \t]*$"
+    r"^(?P<indent>[ \t]*)(?P<key>prd|dev|spec|test):[ \t]*(?P<value>.*?)[ \t]*$"
 )
 NULL_TOKENS = frozenset({"", "null", "~"})
 WARNING_PATH_UNRESOLVED = "template_path_unresolved: "
@@ -93,7 +93,7 @@ def _candidates(package: Path, kind: str) -> list[dict[str, str]]:
 
     Args:
         package: 发布包根目录。
-        kind: 模板类别（``prd`` / ``dev``）。
+        kind: 模板类别（``prd`` / ``dev`` / ``spec``）。
 
     Returns:
         候选元信息列表（按模板文件名排序，含绝对路径 ``path``）。
@@ -152,7 +152,7 @@ def query(kind: str, workspace: Path, package: Path) -> dict[str, Any]:
     """按 project > global 优先级解析模板查询结果。
 
     Args:
-        kind: 模板类别，取 ``prd`` / ``dev`` / ``test``。
+        kind: 模板类别，取 ``prd`` / ``dev`` / ``spec`` / ``test``。
         workspace: 项目工作区根目录。
         package: 发布包根目录（提供模板库）。
 

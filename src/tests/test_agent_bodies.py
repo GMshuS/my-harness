@@ -307,6 +307,30 @@ class DesignFlowBodyTests(unittest.TestCase):
         self.assertIn("类型A 产品需求", body, "类型A 产品需求输入必须写明")
         self.assertIn("类型B 技术需求", body, "类型B 技术需求输入必须写明")
 
+    def test_design_flow_produces_spec_and_resolves_spec_template(self) -> None:
+        body = read_body("design-flow")
+        self.assertIn("kind=spec", body, "启动前置检查必须解析 spec 模板")
+        self.assertIn("specs/<能力名>/spec.md", body, "必须强制产出 delta 规格")
+        self.assertIn("同批确认、同批写盘", body, "规格必须与设计文档同批确认")
+
+    def test_design_flow_revision_syncs_spec(self) -> None:
+        body = read_body("design-flow")
+        self.assertIn("同步更新", body, "设计修订时必须同步更新 spec")
+
+    def test_archive_flow_contract(self) -> None:
+        body = read_body("archive-flow")
+        self.assertIn("status: 已确认", body, "归档前置为设计已确认")
+        self.assertIn("docs/my-harness/specs/<能力名>/spec.md", body, "主规格路径必须写明")
+        for segment in (
+            "ADDED Requirements",
+            "MODIFIED Requirements",
+            "REMOVED Requirements",
+            "RENAMED Requirements",
+        ):
+            with self.subTest(segment=segment):
+                self.assertIn(segment, body, "归档合并规则必须覆盖四类操作段")
+        self.assertIn("archivedAt", body, "归档必须记录归档时间")
+
     def test_design_flow_confirm_prompt_auto_updates_status(self) -> None:
         body = read_body("design-flow")
         self.assertIn("### 4.3 确认与回写", body, "必须有确认提示与回写规则")

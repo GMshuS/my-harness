@@ -119,6 +119,13 @@
               ],
               "minLength": 1
             },
+            "spec": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
             "test": {
               "type": [
                 "string",

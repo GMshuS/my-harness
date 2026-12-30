@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -40,6 +41,9 @@ BODY_SUFFIX = ".md"
 SKILL_ENTRY_NAME = "SKILL.md"
 MARKDOWN_FORMAT = "md"
 TOML_FORMAT = "toml"
+# manual 插件版本号：发布包 VERSION + 内容哈希。CodeBuddy 按「插件名/版本」缓存插件，
+# 且 directory 类型 marketplace 不自动刷新；版本号不变时正文改动不会重建缓存。
+PLUGIN_VERSION_HASH_LENGTH = 12
 # skill 成品形态：canonical（整目录复制到唯一真相源）/ link（建链接指向 canonical）。
 CANONICAL_KIND = "canonical"
 LINK_KIND = "link"
@@ -114,6 +118,20 @@ def _plugin_version(agents_dir: Path | str | None) -> str:
     return "1.0.0"
 
 
+def _content_version(base: str, content: str) -> str:
+    """把发布包版本与插件正文绑定，正文变化即产生新的插件版本号。
+
+    Args:
+        base: 发布包 VERSION（如 ``0.1.0``）。
+        content: 插件 agent 成品全文，参与哈希。
+
+    Returns:
+        ``<base>+<哈希前缀>`` 形态的版本号，如 ``0.1.0+a1b2c3d4e5f6``。
+    """
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"{base}+{digest[:PLUGIN_VERSION_HASH_LENGTH]}"
+
+
 def assemble_manual_plugin(
     manifest: dict[str, Any],
     header_spec: dict[str, Any],
@@ -126,6 +144,20 @@ def assemble_manual_plugin(
 
     返回的每个产品都带唯一 ``agent`` 标签和 ``manualAgent`` 字段，
     便于归属清单按单文件登记、安装报告汇总手动启用提示。
+
+    Args:
+        manifest: 已校验的工具 manifest。
+        header_spec: 已校验的角色取值层。
+        agent: agent 名。
+        body: 正文全文（纯 Markdown，无 frontmatter）。
+        home: 用户主目录；为空时取 ``Path.home()``（测试必须注入）。
+        version: 发布包 VERSION；为空时由发布包根目录读取。
+
+    Returns:
+        manual 插件三文件成品清单（agent md / settings.json / plugin.json）。
+
+    Raises:
+        Blocked: agent 名非法。
     """
     declared = manifest.get("manual_agents")
     if not adapters.manual_agents_supported(manifest):
@@ -155,7 +187,9 @@ def assemble_manual_plugin(
 
     plugin_payload = {
         "name": agent,
-        "version": version or _plugin_version(None),
+        "version": _content_version(
+            str(version or _plugin_version(None)), agent_content
+        ),
         "description": str(fields.get("description") or role.get("description") or ""),
         "author": {"name": str(plugin.get("author") or "CodeBuddy Custom Agent")},
         "agents": ["./" + rel_agent.as_posix()],

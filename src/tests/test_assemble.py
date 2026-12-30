@@ -193,7 +193,7 @@ class AssembleWriteTests(unittest.TestCase):
             adapters.declared_agents(self.header_spec),
             "成品顺序必须与 header-spec 声明顺序一致",
         )
-        self.assertEqual(len(products), 8, "八个 agent 正文都必须可组装")
+        self.assertEqual(len(products), 9, "九个 agent 正文都必须可组装")
 
     def test_write_products_writes_files_and_is_byte_stable(self) -> None:
         first = assemble.assemble_all(
@@ -257,6 +257,22 @@ class CodeBuddyManualPluginTests(unittest.TestCase):
         head = content[4:].partition("\n---\n")[0]
         return yaml.safe_load(head)
 
+    def plugin_version(self, agent: str, body: str) -> str:
+        agents_dir = Path(self.temp.name) / "agents"
+        agents_dir.mkdir(exist_ok=True)
+        (agents_dir / (agent + ".md")).write_text(body, encoding="utf-8")
+        products = assemble.assemble_all(
+            self.manifest,
+            self.header_spec,
+            agents_dir=agents_dir,
+            home=self.home,
+            agents=[agent],
+        )
+        plugin = next(
+            product for product in products if product.get("kind") == "manual-plugin-manifest"
+        )
+        return str(json.loads(plugin["content"])["version"])
+
     def test_primary_role_emits_subagent_and_manual_plugin(self) -> None:
         products = self.products("dev-flow")
 
@@ -302,7 +318,11 @@ class CodeBuddyManualPluginTests(unittest.TestCase):
         )
         payload = json.loads(plugin["content"])
         self.assertEqual(payload["name"], "dev-flow")
-        self.assertEqual(payload["version"], "0.1.0")
+        self.assertRegex(
+            payload["version"],
+            r"^0\.1\.0\+[0-9a-f]{12}$",
+            "插件版本号应为「发布包版本+正文哈希」形态",
+        )
         self.assertEqual(payload["agents"], ["./agents/dev-flow.md"])
 
         settings = next(
@@ -313,6 +333,20 @@ class CodeBuddyManualPluginTests(unittest.TestCase):
     def test_subagent_role_has_no_manual_plugin(self) -> None:
         products = self.products("dev-flow-plan")
         self.assertEqual([product["agent"] for product in products], ["dev-flow-plan"])
+
+    def test_plugin_version_changes_with_body(self) -> None:
+        """正文改动必须产生新的插件版本号，否则 CodeBuddy 缓存不会重建。"""
+        original = self.plugin_version("dev-flow", assemble.read_body("dev-flow"))
+        changed = self.plugin_version("dev-flow", assemble.read_body("dev-flow") + "\n改")
+
+        self.assertNotEqual(original, changed, "正文不同则插件版本号必须不同")
+
+    def test_plugin_version_is_stable_for_same_body(self) -> None:
+        """同一输入多次组装版本号一致，避免 update 误判为人工改动。"""
+        first = self.plugin_version("dev-flow", assemble.read_body("dev-flow"))
+        second = self.plugin_version("dev-flow", assemble.read_body("dev-flow"))
+
+        self.assertEqual(first, second, "同一正文的插件版本号必须稳定")
 
     def test_non_dual_primary_keeps_manual_mode(self) -> None:
         header_spec = copy.deepcopy(self.header_spec)

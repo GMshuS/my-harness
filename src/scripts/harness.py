@@ -398,7 +398,7 @@ SUBCOMMAND_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "templates": (
         "查询模板有效值、命中路径与候选（test 类别已预留为空）",
-        "templates --kind prd|dev|test",
+        "templates --kind prd|dev|spec|test",
         "模板类别。",
         "模板查询结果：effective、source、effectivePath、candidates、unique。",
     ),
@@ -551,7 +551,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[child_common],
     )
     templates_parser.add_argument(
-        "--kind", choices=("prd", "dev", "test"), required=True, help="模板类别"
+        "--kind", choices=("prd", "dev", "spec", "test"), required=True, help="模板类别"
     )
 
     config_parser = subparsers.add_parser(

@@ -45,6 +45,7 @@ DEV_SECTIONS = [
 ]
 DEV_SLOTS = [
     "产品依据",
+    "规格依据",
     "知识依据",
     "代码现状",
     "现状与动因",
@@ -202,8 +203,9 @@ class PrdTemplateTests(unittest.TestCase):
         self.assertEqual(section_titles(self.body, "##"), PRD_SECTIONS)
 
         # 契约 frontmatter 字段在「frontmatter 字段集」中有声明。
-        for field in ("schema", "status", "source", "revision"):
+        for field in ("schema", "status", "revision"):
             self.assertIn("`" + field + "`", self.text)
+        self.assertNotIn("`source`", self.text, "PRD 侧 source 字段已删除")
         # 修正记录的条件规则必须写明。
         self.assertIn("revision ≥ 2", self.text)
 
@@ -244,6 +246,13 @@ class DevTemplateTests(unittest.TestCase):
             with self.subTest(slot=slot):
                 self.assertIn(slot, self.text, "语义槽位缺失： " + slot)
 
+    def test_dev_standard_references_spec_in_basis_and_acceptance(self) -> None:
+        self.assertIn("规格依据", self.text, "§1 必须声明规格依据槽位")
+        self.assertIn("specs/<能力名>/spec.md", self.text, "必须指向 delta 规格路径")
+        self.assertIn("行为类验收", self.text, "§6 验收标准须引用 spec 场景")
+        self.assertIn("非功能验收项", self.text, "§6 须补充非功能验收")
+        self.assertIn("与 spec 分工", self.text, "必须写明设计与 spec 的分工")
+
     def test_dev_standard_declares_frontmatter_contract(self) -> None:
         meta = frontmatter(self.text)
         self.assertEqual(meta["schema"], "dev-design/v1")
@@ -253,14 +262,14 @@ class DevTemplateTests(unittest.TestCase):
         for field in (
             "name",
             "status",
-            "source",
             "inputType",
             "template",
             "template_selection",
             "revision",
-            "name_source",
         ):
             self.assertIn("`" + field + "`", self.text)
+        self.assertNotIn("`source`", self.text, "source 字段已删除")
+        self.assertNotIn("`name_source`", self.text, "name_source 字段已删除")
         self.assertIn("<YYYYMMDD>-req-", self.text, "需求名须使用日期前缀格式")
         self.assertIn("dev-standard@1.0", self.text, "template 字段须指向本模板文件")
         for selection in ("用户确认", "init 指定"):
@@ -291,7 +300,7 @@ class TemplateLibraryTests(unittest.TestCase):
                 meta = frontmatter(read_template(path))
                 for field in CANDIDATE_FIELDS:
                     self.assertIn(field, meta, path.name + " 缺候选元信息： " + field)
-                self.assertIn(meta["schema"], {"dev-design/v1", "prd/v1"})
+                self.assertIn(meta["schema"], {"dev-design/v1", "prd/v1", "spec/v1"})
 
     def test_dev_library_has_only_standard_template(self) -> None:
         dev_files = sorted((TEMPLATES_DIR / "dev").glob("*.md"))

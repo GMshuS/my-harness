@@ -99,7 +99,7 @@ clarify ──七要素逐条确认──▶ draft ──按模板成稿──�
    模板缺失已在启动第 0 步阻断，走不到 draft
 2. 依据 = 已确认的 `clarify.md` + 用户补充材料；**要素已在 clarify 确认，draft 不重复逐条确认**
 3. 逐章成稿，不清楚的段落标「待确认」并同步登记到「待确认项」章，**不虚构**
-4. `prd.md` frontmatter 写 `schema: prd/v1`、`status`、`source`、`revision`（见 §3.2）
+4. `prd.md` frontmatter 写 `schema: prd/v1`、`status`、`revision`（见 §3.2）
 5. 落盘后 `state.stage=draft` → 完成后 `state.stage=review`
 
 #### review（评审）：AI 出 checklist，人拍板
@@ -199,7 +199,6 @@ frontmatter 必填项 + 可选的知识库出处：
 ---
 schema: prd/v1
 status: 已确认 / 待补充      # 判定字段：人拍板后写「已确认」
-source: 用户确认 / 待用户确认
 revision: 1
 knowledge:                   # 可选：本次引用的知识库出处（见 §2.5）
   - "kb:project-kb/INDEX.md @v2"

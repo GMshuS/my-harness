@@ -128,6 +128,7 @@ class InitBase(unittest.TestCase):
             "package": self.package,
             "template_dev": "dev-standard",
             "template_prd": "prd-standard",
+            "template": "spec:spec-standard",
         }
         options.update(kwargs)
         return init.InitRequest(**options)
@@ -221,9 +222,11 @@ class InitTemplateTests(InitBase):
 
     def test_unselected_template_requires_decision(self) -> None:
         with self.assertRaises(DecisionRequired) as required:
-            init.init(self.make_request(template_dev=None, template_prd=None))
+            init.init(
+                self.make_request(template_dev=None, template_prd=None, template=None)
+            )
         self.assertIn("template_selection_required", str(required.exception))
-        self.assertIn("prd,dev", str(required.exception))
+        self.assertIn("prd,dev,spec", str(required.exception))
         self.assertIn("candidates", required.exception.data)
         self.assertFalse(self.project.exists(), "要求人工决定时不得落盘骨架")
 
@@ -295,7 +298,7 @@ class InitGuardTests(InitBase):
             "已存在的手工内容必须原样保留",
         )
         self.assertIn(
-            'templates:\n  prd: "prd-standard@1.0"\n  dev: "dev-standard@1.0"\n',
+            'templates:\n  prd: "prd-standard@1.0"\n  dev: "dev-standard@1.0"\n  spec: "spec-standard@1.0"\n',
             text,
             "缺块时在文末补出 templates 段并写入本次选择",
         )
@@ -357,7 +360,9 @@ class InitCliTests(InitBase):
 
     def test_init_command_returns_json_and_exit_0(self) -> None:
         completed = self.run_cli(
-            "--template-dev", "dev-standard", "--template-prd", "prd-standard"
+            "--template-dev", "dev-standard",
+            "--template-prd", "prd-standard",
+            "--template", "spec:spec-standard",
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         payload = json.loads(completed.stdout)
@@ -371,7 +376,7 @@ class InitCliTests(InitBase):
         payload = json.loads(completed.stdout)
         self.assertEqual(payload["status"], "blocked")
         self.assertTrue(payload["data"]["candidates"]["dev"])
-        self.assertEqual(payload["data"]["missing"], ["prd", "dev"])
+        self.assertEqual(payload["data"]["missing"], ["prd", "dev", "spec"])
 
     def test_init_without_workspace_uses_current_directory(self) -> None:
         env = dict(os.environ)
@@ -389,6 +394,8 @@ class InitCliTests(InitBase):
                 "dev-standard",
                 "--template-prd",
                 "prd-standard",
+                "--template",
+                "spec:spec-standard",
             ],
             cwd=str(self.workspace),
             capture_output=True,
@@ -466,12 +473,13 @@ class InitTests(InitBase):
             self.make_request(
                 template_dev=None,
                 template_prd=None,
-                template="DEV-STANDARD,prd-standard",
+                template="DEV-STANDARD,prd-standard,spec-standard",
             )
         )
 
         self.assertEqual(chosen["selected"]["dev"], "dev-standard@1.0")
         self.assertEqual(chosen["selected"]["prd"], "prd-standard@1.0")
+        self.assertEqual(chosen["selected"]["spec"], "spec-standard@1.0")
         self.assertIn(
             'dev: "dev-standard@1.0"',
             (self.project / "schema.yaml").read_text(encoding="utf-8"),
@@ -481,7 +489,7 @@ class InitTests(InitBase):
             self.make_request(
                 template_dev=None,
                 template_prd=None,
-                template="prd:prd-sta",
+                template="prd:prd-sta,spec:spec-standard",
                 dry_run=True,
             )
         )
@@ -491,7 +499,7 @@ class InitTests(InitBase):
             self.make_request(
                 template_dev=None,
                 template_prd=None,
-                template="dev-standard@1",
+                template="dev-standard@1,spec:spec-standard",
                 dry_run=True,
             )
         )
@@ -553,9 +561,11 @@ class TemplateSelectionTests(InitBase):
         )
         expected = self.SNAPSHOT_SCHEMA.replace(
             "  dev: null", '  dev: "dev-standard@1.0"'
+        ).replace(
+            "  test: null\n", '  test: null\n  spec: "spec-standard@1.0"\n'
         )
         text = path.read_text(encoding="utf-8")
-        self.assertEqual(text, expected, "只允许改动显式选择的 dev 行，其余逐字节一致")
+        self.assertEqual(text, expected, "只允许改动显式选择的 dev 行并补 spec，其余逐字节一致")
         self.assertIn(
             '  prd: "prd-standard@1.0"   # 已定',
             text,
@@ -581,7 +591,9 @@ class TemplateSelectionTests(InitBase):
     def test_existing_schema_without_selection_is_left_alone(self) -> None:
         path = self.write_schema(self.SNAPSHOT_SCHEMA)
 
-        result = init.init(self.make_request(template_dev=None, template_prd=None))
+        result = init.init(
+            self.make_request(template_dev=None, template_prd=None, template=None)
+        )
 
         actions = {item["name"]: item["action"] for item in result["configs"]}
         self.assertEqual(actions[init.SCHEMA_TARGET], "keep")
@@ -669,7 +681,7 @@ class InitTtyTests(InitBase):
 
     def test_template_prompt_lists_candidates_once(self) -> None:
         with self.assertRaises(DecisionRequired) as required:
-            init.init(self.make_request(template_dev=None, template_prd=None))
+            init.init(self.make_request(template_dev=None, template_prd=None, template=None))
         error = required.exception
         args = argparse.Namespace(
             operation="init",
@@ -684,19 +696,25 @@ class InitTtyTests(InitBase):
         patched = tty_guide.guide(
             error,
             args,
-            stdin=TtyStream("prd-standard\ndev-standard\n"),
+            stdin=TtyStream("prd-standard\ndev-standard\nspec-standard\n"),
             stdout=output,
         )
 
         self.assertIsNotNone(patched)
         assert patched is not None
         self.assertEqual(
-            patched.template, ["prd:prd-standard@1.0", "dev:dev-standard@1.0"]
+            patched.template,
+            [
+                "prd:prd-standard@1.0",
+                "dev:dev-standard@1.0",
+                "spec:spec-standard@1.0",
+            ],
         )
         prompt = output.getvalue()
         self.assertEqual(prompt.count("dev-standard@1.0"), 1)
         self.assertEqual(prompt.count("prd-standard@1.0"), 1)
-        self.assertEqual(prompt.count("请选择"), 2)
+        self.assertEqual(prompt.count("spec-standard@1.0"), 1)
+        self.assertEqual(prompt.count("请选择"), 3)
         self.assertFalse(
             self.project.exists(), "引导层只补参数，不得写骨架或流程状态文件"
         )
@@ -708,6 +726,7 @@ class InitTtyTests(InitBase):
         )
         self.assertEqual(completed["selected"]["dev"], "dev-standard@1.0")
         self.assertEqual(completed["selected"]["prd"], "prd-standard@1.0")
+        self.assertEqual(completed["selected"]["spec"], "spec-standard@1.0")
         self.assertEqual(
             sorted(path.name for path in self.project.glob("*-flow-state.json")),
             [],
