@@ -59,6 +59,8 @@ MANIFEST_KEYS = (
 )
 # 可选 manifest 段：存在时须通过对应校验，不存在时保持旧工具行为不变。
 OPTIONAL_MANIFEST_KEYS = ("manual_agents",)
+# plugin_cache.registry_key_format 必须包含的占位符（键名 = 插件名@市场名）。
+CACHE_KEY_PLACEHOLDERS = ("plugin", "marketplace")
 
 # 每个语义字段允许的降级策略；策略名即 manifest 里 strategy 的取值域。
 ALLOWED_STRATEGIES: dict[str, frozenset[str]] = {
@@ -421,6 +423,48 @@ def manual_marketplace_file(
     return base / str(declared["manifest_dir"]) / str(declared["manifest_file"])
 
 
+def _expand_home(text: str, home: Path | str | None) -> Path:
+    """把 ``~/`` 开头的声明路径解析到用户根（口径同 manual_agents_dir）。"""
+    base = Path(home) if home is not None else Path.home()
+    normalized = str(text).strip().replace("\\", "/")
+    if normalized in ("~", "~/"):
+        return base
+    if normalized.startswith("~/"):
+        return base.joinpath(*[part for part in normalized[2:].split("/") if part])
+    return Path(normalized)
+
+
+def manual_plugin_cache_dir(
+    manifest: dict[str, Any], home: Path | str | None = None
+) -> Path | None:
+    """解析 CodeBuddy 插件缓存根目录；manifest 未声明 plugin_cache 时返回 None。"""
+    declared = (manifest.get("manual_agents") or {}).get("plugin_cache")
+    if not isinstance(declared, dict):
+        return None
+    return _expand_home(str(declared.get("cache_dir") or ""), home)
+
+
+def manual_plugin_registry_file(
+    manifest: dict[str, Any], home: Path | str | None = None
+) -> Path | None:
+    """解析 CodeBuddy 已安装插件注册表路径；未声明 plugin_cache 时返回 None。"""
+    declared = (manifest.get("manual_agents") or {}).get("plugin_cache")
+    if not isinstance(declared, dict):
+        return None
+    return _expand_home(str(declared.get("registry_file") or ""), home)
+
+
+def manual_plugin_registry_key(
+    manifest: dict[str, Any], plugin: str, marketplace: str
+) -> str | None:
+    """按 manifest 声明的键格式拼出注册表键；未声明 plugin_cache 时返回 None。"""
+    declared = (manifest.get("manual_agents") or {}).get("plugin_cache")
+    if not isinstance(declared, dict):
+        return None
+    fmt = str(declared.get("registry_key_format") or "")
+    return fmt.format(plugin=plugin, marketplace=marketplace)
+
+
 def skill_supported(manifest: dict[str, Any]) -> bool:
     """判断工具是否有原生 skill 发现目录。
 
@@ -549,6 +593,23 @@ def _validate_manual_agents(manifest: dict[str, Any]) -> None:
             value = marketplace.get(key)
             if not isinstance(value, str) or not value:
                 raise Blocked("adapter_missing_field: manual_agents.marketplace." + key)
+    cache = declared.get("plugin_cache")
+    if cache is not None:
+        if not isinstance(cache, dict):
+            raise Blocked("adapter_invalid_manifest: manual_agents.plugin_cache")
+        for key in ("cache_dir", "registry_file", "registry_key_format"):
+            value = cache.get(key)
+            if not isinstance(value, str) or not value:
+                raise Blocked("adapter_missing_field: manual_agents.plugin_cache." + key)
+        placeholders = CACHE_KEY_PLACEHOLDERS
+        fmt = str(cache["registry_key_format"])
+        missing = [name for name in placeholders if "{" + name + "}" not in fmt]
+        if missing:
+            raise Blocked(
+                "adapter_invalid_manifest: "
+                "manual_agents.plugin_cache.registry_key_format missing "
+                + ",".join(missing)
+            )
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

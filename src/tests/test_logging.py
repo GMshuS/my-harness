@@ -110,6 +110,15 @@ class LoggingTests(unittest.TestCase):
         self.assertNotIn("t0", masked)
         self.assertIn("api_key=***", masked)
 
+    def test_event_accepts_non_string_status(self) -> None:
+        context = self.make_run()
+        stderr = io.StringIO()
+        record = logging_setup.event(
+            context, "prune_plugin_cache", status=3, stream=stderr
+        )
+        self.assertEqual(record["status"], "3")
+        self.assertIn("prune_plugin_cache 3", stderr.getvalue())
+
     def test_install_emits_phase_events(self) -> None:
         root = self.base.parent.parent
         package = build_package(root)

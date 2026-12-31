@@ -34,6 +34,13 @@ manual_agents:
     name: manual-agents
     description: Manual agents marketplace (local)
     source_prefix: ./plugins/
+  # CodeBuddy 按「插件名/版本」缓存插件，并把已安装记录写入注册表。安装时清理
+  # 本工具 dualRegister 插件中与当前版本不一致的旧缓存，避免 CodeBuddy 继续加载旧正文。
+  # 只删本工具自己产出的插件名，不碰其它插件；IDE 运行中可能把内存状态写回，需重启生效。
+  plugin_cache:
+    cache_dir: ~/.codebuddy/plugins/cache
+    registry_file: ~/.codebuddy/plugins/installed_plugins.json
+    registry_key_format: "{plugin}@{marketplace}"
 
 # skill 发现目录：CodeBuddy 有原生 skill 目录（SKILL.md + YAML frontmatter）。
 skill_discovery:

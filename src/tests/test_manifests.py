@@ -226,6 +226,12 @@ class ManifestMappingTests(unittest.TestCase):
         self.assertEqual(marketplace["manifest_dir"], ".codebuddy-plugin")
         self.assertEqual(marketplace["name"], "manual-agents")
         self.assertEqual(marketplace["source_prefix"], "./plugins/")
+        cache = manual["plugin_cache"]
+        self.assertEqual(cache["cache_dir"], "~/.codebuddy/plugins/cache")
+        self.assertEqual(
+            cache["registry_file"], "~/.codebuddy/plugins/installed_plugins.json"
+        )
+        self.assertEqual(cache["registry_key_format"], "{plugin}@{marketplace}")
         self.assertEqual(codebuddy["tools"]["names"]["read"], ["Read", "Glob", "Grep"])
         self.assertEqual(codebuddy["tools"]["names"]["skill"], ["Skill"])
         self.assertEqual(

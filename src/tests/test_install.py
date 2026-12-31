@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -22,8 +23,10 @@ from unittest import mock
 import _bootstrap  # noqa: F401  路径注入（scripts）
 
 import adapters
+import assemble
 import bootstrap
 import installation
+import logging_setup
 import render
 from common import Blocked, DecisionRequired, sha
 
@@ -263,6 +266,113 @@ class InstallLayoutTests(InstallTestBase):
         self.assertIn(codex_temp[0]["to"], {"low", "medium", "high"})
         expected_keys = {"tool", "agent", "field", "from", "to", "reason"}
         self.assertEqual(set(codex_temp[0]), expected_keys)
+
+
+class PluginCachePruneTests(InstallTestBase):
+    """安装后清理 CodeBuddy manual 插件旧版本缓存与注册表过期条目。"""
+
+    def cache_root(self) -> Path:
+        manifest = adapters.load_manifest("codebuddy")
+        return adapters.manual_plugin_cache_dir(manifest, self.home)
+
+    def registry_path(self) -> Path:
+        manifest = adapters.load_manifest("codebuddy")
+        return adapters.manual_plugin_registry_file(manifest, self.home)
+
+    def seed_stale(self, plugin: str, version: str = "0.1.0") -> Path:
+        """预置一个旧版本缓存目录与对应注册表条目。"""
+        stale = self.cache_root() / "manual-agents" / plugin / version
+        stale.mkdir(parents=True)
+        (stale / ".codebuddy-plugin").mkdir()
+        (stale / ".codebuddy-plugin" / "plugin.json").write_text(
+            json.dumps({"name": plugin, "version": version}), encoding="utf-8"
+        )
+        registry = self.registry_path()
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        data: dict[str, Any] = {"version": 2, "plugins": {}}
+        if registry.is_file():
+            data = json.loads(registry.read_text(encoding="utf-8"))
+        data["plugins"][plugin + "@manual-agents"] = [
+            {
+                "scope": "user",
+                "installPath": str(stale),
+                "version": version,
+                "installedAt": "2026-01-01T00:00:00.000Z",
+                "lastUpdated": "2026-01-01T00:00:00.000Z",
+            }
+        ]
+        registry.write_text(json.dumps(data), encoding="utf-8")
+        return stale
+
+    def test_prunes_stale_cache_and_registry_entry(self) -> None:
+        stale = self.seed_stale("bugfix-flow")
+        plugin = "bugfix-flow"
+
+        result = install_with(self.package, tools=("codebuddy",))
+
+        self.assertFalse(stale.exists(), "旧版本缓存目录必须被删除")
+        registry = json.loads(self.registry_path().read_text(encoding="utf-8"))
+        self.assertNotIn(
+            plugin + "@manual-agents", registry["plugins"], "过期注册表条目必须移除"
+        )
+        pruned = {item["plugin"] for item in result["prunedPlugins"]}
+        self.assertIn(plugin, pruned)
+        self.assertIn(installation.MANUAL_RESTART_HINT, result["manualSteps"])
+
+    def test_prune_phase_event_is_loggable(self) -> None:
+        self.seed_stale("bugfix-flow")
+        events: list[dict[str, Any]] = []
+        request = installation.InstallRequest(
+            package=self.package, tools=("codebuddy",)
+        )
+        result = installation.install(
+            request,
+            log=lambda phase, **fields: events.append(
+                logging_setup.event(
+                    logging_setup.new_run("install", base=self.base),
+                    phase,
+                    **fields,
+                    stream=io.StringIO(),
+                )
+            ),
+        )
+
+        phase = next(e for e in events if e["phase"] == "prune_plugin_cache")
+        self.assertTrue(phase["status"].startswith("pruned:"))
+        self.assertEqual(phase["status"], f"pruned:{len(result['prunedPlugins'])}")
+
+    def test_keeps_current_version_cache(self) -> None:
+        manifest = adapters.load_manifest("codebuddy")
+        header = adapters.load_header_spec()
+        products = assemble.assemble_all(
+            manifest, header, home=self.home, agents=["bugfix-flow"]
+        )
+        plugin_manifest = next(
+            item for item in products if item.get("kind") == "manual-plugin-manifest"
+        )
+        version = json.loads(plugin_manifest["content"])["version"]
+        current = self.seed_stale("bugfix-flow", version)
+
+        install_with(self.package, tools=("codebuddy",))
+
+        self.assertTrue(current.exists(), "当前版本缓存目录必须保留")
+        registry = json.loads(self.registry_path().read_text(encoding="utf-8"))
+        self.assertIn("bugfix-flow@manual-agents", registry["plugins"])
+
+    def test_does_not_touch_foreign_plugins(self) -> None:
+        foreign = self.seed_stale("MyAgent")
+
+        install_with(self.package, tools=("codebuddy",))
+
+        self.assertTrue(foreign.exists(), "非本工具产出的插件缓存不得删除")
+        registry = json.loads(self.registry_path().read_text(encoding="utf-8"))
+        self.assertIn("MyAgent@manual-agents", registry["plugins"])
+
+    def test_no_stale_cache_reports_empty_pruned(self) -> None:
+        result = install_with(self.package, tools=("codebuddy",))
+
+        self.assertEqual(result["prunedPlugins"], [])
+        self.assertNotIn(installation.MANUAL_RESTART_HINT, result["manualSteps"])
 
 
 class InstallDryRunTests(InstallTestBase):

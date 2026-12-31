@@ -2,9 +2,9 @@
 
 你负责完整的 bug 修复全流程，内联所有逻辑，不依赖外部 subagent。
 
-## 初始化
+## 初始化（每次启动按序执行）
 
-### 1. 输入解析
+### 步骤1：输入解析
 
 从用户输入或 `$ARGUMENTS` 提取问题描述；信息不完整即可开始，不要求齐全。
 
@@ -13,29 +13,21 @@
 - 从问题描述提取核心关键词，如 "登录按钮500错误" → `login500failed`
 - 若无法确定，询问用户确认标识符
 
-### 2. 工作区准备
+### 步骤2：路径与范围
 
-SET `$DOC_PATH` = ./docs/my-harness/$DATE-bugfix-$BUGFIX_ID，创建目录 `$DOC_PATH`，其其中 $DATE 的格式为 `YYYYMMDD`；续修已有 bug时，沿用已有目录作为 `$DOC_PATH`，不按当天日期新建。
+SET `$DOC_PATH` = `./docs/my-harness/$DATE$TIME-bugfix-$BUGFIX_ID`（`$DATE` 为 `YYYYMMDD`，`$TIME` 为 `HHMM`，取本地时间；只声明路径，不创建目录）。
 
-### 3. 状态恢复（优先）
+流程产物只在 `$DOC_PATH` 内读写；`docs/my-harness/` 下其它 bugfix 目录默认不读取、不枚举（分析所需项目代码不受此限）。
 
-读取状态文件 `$DOC_PATH/.flow-state.json`：
+### 步骤3：创建本次目录与状态
 
-- 文件存在且含 `status` / `problem` / `attempt` 三个字段，类型分别为 string / string / int → 按当前 `status` 恢复对应流程阶段
-- 字段缺失、类型错误或 JSON 无法解析 → 终止并上报「状态文件损坏，请人工介入」
-- 文件不存在 → 进入步骤 4 首次初始化
-
-### 4. 首次初始化
-
-初始化状态文件 `$DOC_PATH/.flow-state.json`：
+创建目录 `$DOC_PATH`，写入 `$DOC_PATH/.flow-state.json`，设 `$ATTEMPT = 1`、`$ROUND_COUNT = 1`：
 
 ```json
 { "status": "analyzing", "problem": "<问题描述>", "attempt": 1 }
 ```
 
-设置 `$ATTEMPT = 1`。
-
-### 5. 加载编码规范
+### 步骤4：加载编码规范
 
 调用 `language-coding-standards` skill，作为本次修复的编码规范依据。
 
@@ -45,7 +37,6 @@ SET `$DOC_PATH` = ./docs/my-harness/$DATE-bugfix-$BUGFIX_ID，创建目录 `$DOC
 
 ### 步骤1：问题分析
 
-设置 `$ROUND_COUNT` 为内存变量（初始为 1，恢复时默认 1）。
 状态文件中的 `attempt` 记录全局修复尝试次数（每次 reopened +1），`$ROUND_COUNT` 记录当前 attempt 内的方案确认轮次（1-5，确认后重置）。两者独立计数，互不影响。
 
 分析流程（根据入口和轮次调整深度）：
@@ -225,10 +216,15 @@ $MODIFIED_FILES = []
 - "仍存在问题" → 按以下规范处理：
 
   1. 先解释/回答用户的疑问
-  2. 主动询问：「这是小幅调整还是根本性问题？」
-  3. 小幅调整 → 直接修改代码，attempt 保持不变，state 保持 `delivered`；重新执行步骤 3 验证后回到步骤 4 展示确认提示
+  2. 主动询问：「这是小幅调整还是根本性问题？」并给出建议，分类由用户在回答时决定，模型不得自行决定
+  3. 小幅调整 → 进入小幅调整流程，**用户确认方案前不得修改代码、不得写入 fix-plan 文档、不得变更 state**：
+     - 屏幕输出修改方案：修改方案（思路、技术与方法）、修改点列表（每个修改点必须输出 diff 代码块，格式同步骤 1）、影响范围
+     - 输出确认提示：「请确认小幅调整方案：【确认 / 修改 / 终止】」，然后停止，等待用户输入
+     - 确认 → 按方案修改代码；将已确认的方案追加到 `$DOC_PATH/fix-plan-v{$ATTEMPT}.md` 末尾「小幅调整方案」小节；attempt 保持不变，state 保持 `delivered`；重新执行步骤 3 验证后回到步骤 4 展示确认提示
+     - 修改 → 按用户反馈在屏幕上重新输出方案与修改点，再次确认；此阶段仍不落盘、不改代码
+     - 终止 → 不修改代码，保持 `delivered` 状态，等待用户后续指示
   4. 根本性问题 → 更新 state：`{ ..., status: "reopened" }`，跳转回步骤 1
-  5. 仅在用户明确表态后修改代码
+  5. 无论小幅调整还是根本性问题，任何代码修改前都必须先经用户对修改方案的确认；state 为 `delivered` 时同样适用，不得以 attempt 不变或 state 不变为由跳过确认
 
 - "关闭" → 终结
 

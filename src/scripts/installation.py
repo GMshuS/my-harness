@@ -76,6 +76,10 @@ MANUAL_CACHE_REFRESH_HINT = (
     "manual 插件版本已随正文更新；若 CodeBuddy 仍加载旧内容，"
     "请在 /plugin 面板对相应插件执行卸载后重装以刷新缓存"
 )
+# 旧缓存目录已删除，但 IDE 运行中可能把内存里的旧 marketplace 状态写回。
+MANUAL_RESTART_HINT = (
+    "已清理 CodeBuddy 的旧 manual 插件缓存；请重启 CodeBuddy 使新版本生效"
+)
 UNSCOPED_UNINSTALL = "full"
 PARTIAL_UNINSTALL = "partial"
 UNINSTALL_SCOPES = (UNSCOPED_UNINSTALL, PARTIAL_UNINSTALL)
@@ -452,6 +456,9 @@ def install(
             skill_products=skill_products,
         )
     )
+    pruned = _prune_stale_plugin_cache(package, tools, tool_root, products, log=log)
+    summary["prunedPlugins"] = pruned
+    summary["manualSteps"] = _manual_steps(products, pruned)
     emit_phase(log, "write_manifest", path=str(base / MANIFEST_NAME))
     return summary
 
@@ -1064,14 +1071,18 @@ def _status_counts(items: list[dict[str, str]]) -> dict[str, int]:
     }
 
 
-def _manual_steps(products: list[dict[str, Any]]) -> list[str]:
+def _manual_steps(
+    products: list[dict[str, Any]], pruned: Sequence[dict[str, str]] | None = None
+) -> list[str]:
     """汇总 manual 插件的手动启用提示（不写用户级 settings.json）。
 
     Args:
         products: 本轮全部成品（含 manual 插件产品）。
+        pruned: 本轮清理的旧插件缓存条目。
 
     Returns:
-        去重后的提示列表；存在 manual 插件时末尾追加一条缓存刷新提示。
+        去重后的提示列表；存在 manual 插件时追加缓存刷新提示，清理过旧缓存时
+        追加重启提示。
     """
     steps: list[str] = []
     for product in products:
@@ -1083,6 +1094,8 @@ def _manual_steps(products: list[dict[str, Any]]) -> list[str]:
             steps.append(step)
     if steps:
         steps.append(MANUAL_CACHE_REFRESH_HINT)
+    if pruned:
+        steps.append(MANUAL_RESTART_HINT)
     return steps
 
 
@@ -1152,9 +1165,170 @@ def _summary(
         ],
         "skillsSkipped": [dict(item) for item in (skills_skipped or [])],
         "manualSteps": _manual_steps(products),
+        "prunedPlugins": [],
         "downgrades": downgrades,
         "conflicts": list(plan["conflicts"]),
     }
+
+
+def _prune_stale_plugin_cache(
+    package: Path,
+    tools: Sequence[str],
+    tool_root: Path,
+    products: list[dict[str, Any]],
+    *,
+    log: Callable[..., None] | None = None,
+) -> list[dict[str, str]]:
+    """清理本工具 dualRegister 插件中与当前版本不一致的 CodeBuddy 插件缓存。
+
+    只处理 manifest 声明了 ``plugin_cache`` 的工具，且只删本轮组装产出的
+    manual 插件名对应的旧版本目录与注册表条目；其它插件（含 CodeBuddy 自建
+    agent）一律不碰。注册表读不出或结构异常时整体跳过，不阻断安装。
+
+    Args:
+        package: 发布包根目录。
+        tools: 本轮目标工具。
+        tool_root: 工具发现目录的用户根。
+        products: 本轮全部成品（用于取 manual 插件的当前版本）。
+        log: 阶段日志回调；为空时不打点。
+
+    Returns:
+        已清理条目列表，每项含 ``plugin`` / ``marketplace`` / ``version`` / ``path``。
+    """
+    pruned: list[dict[str, str]] = []
+    for tool in tools:
+        manifest = adapters.load_manifest(tool, package / ADAPTERS_DIR_NAME)
+        cache_dir = adapters.manual_plugin_cache_dir(manifest, tool_root)
+        registry = adapters.manual_plugin_registry_file(manifest, tool_root)
+        if cache_dir is None or registry is None:
+            continue
+        marketplace = str(
+            (manifest.get("manual_agents") or {}).get("marketplace", {}).get("name")
+            or ""
+        )
+        current = {
+            str(product["manualAgent"]): _manifest_version(product["content"])
+            for product in products
+            if product.get("manualAgent")
+            and product.get("tool") == tool
+            and product.get("kind") == "manual-plugin-manifest"
+        }
+        if not current:
+            continue
+        pruned.extend(
+            _prune_plugin_cache_for_tool(cache_dir, registry, marketplace, current)
+        )
+    if pruned:
+        emit_phase(log, "prune_plugin_cache", status=f"pruned:{len(pruned)}")
+    return pruned
+
+
+def _manifest_version(content: str) -> str:
+    """从 plugin.json 成品正文取 version；解析失败时返回空串（视为无需清理）。"""
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        return ""
+    value = payload.get("version") if isinstance(payload, dict) else None
+    return str(value) if value is not None else ""
+
+
+def _prune_plugin_cache_for_tool(
+    cache_dir: Path,
+    registry: Path,
+    marketplace: str,
+    current: dict[str, str],
+) -> list[dict[str, str]]:
+    """对单个工具执行缓存清理：删旧版本目录，并从注册表移除指向已失效目录的条目。"""
+    pruned: list[dict[str, str]] = []
+    for plugin, version in current.items():
+        if not version:
+            continue
+        pruned.extend(
+            _prune_plugin_versions(cache_dir, plugin, version, marketplace)
+        )
+    if pruned:
+        _prune_plugin_registry(registry)
+    return pruned
+
+
+def _read_plugin_registry(registry: Path) -> dict[str, Any] | None:
+    """读取已安装插件注册表；缺失、不可读或结构异常时返回 None。"""
+    try:
+        data = json.loads(registry.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), dict):
+        return None
+    return data
+
+
+def _prune_plugin_versions(
+    cache_dir: Path,
+    plugin: str,
+    current_version: str,
+    marketplace: str,
+) -> list[dict[str, str]]:
+    """删除某插件在 marketplace 缓存下与当前版本不一致的旧版本目录。"""
+    pruned: list[dict[str, str]] = []
+    plugin_dir = cache_dir / marketplace / plugin
+    try:
+        stale = [
+            entry
+            for entry in plugin_dir.iterdir()
+            if entry.is_dir() and entry.name != current_version
+        ]
+    except OSError:
+        return pruned
+    for entry in stale:
+        try:
+            shutil.rmtree(entry)
+        except OSError as error:
+            raise Blocked(
+                "prune_plugin_cache_failed: " + str(entry) + ": " + str(error)
+            ) from error
+        pruned.append(
+            {
+                "plugin": plugin,
+                "marketplace": marketplace,
+                "version": entry.name,
+                "path": str(entry),
+            }
+        )
+    return pruned
+
+
+def _prune_plugin_registry(registry: Path) -> None:
+    """移除注册表中 ``installPath`` 已不存在的条目（目录被清理后必然失效）。"""
+    data = _read_plugin_registry(registry)
+    if data is None:
+        return
+    changed = False
+    for key in list(data["plugins"]):
+        entries = data["plugins"][key]
+        if not isinstance(entries, list):
+            continue
+        kept = [
+            entry
+            for entry in entries
+            if not (
+                isinstance(entry, dict)
+                and not Path(str(entry.get("installPath") or "")).exists()
+            )
+        ]
+        if len(kept) != len(entries):
+            changed = True
+            if kept:
+                data["plugins"][key] = kept
+            else:
+                del data["plugins"][key]
+    if changed:
+        try:
+            save(registry, data)
+        except OSError as error:
+            raise Blocked(
+                "prune_plugin_registry_failed: " + str(registry) + ": " + str(error)
+            ) from error
 
 
 def _commit(

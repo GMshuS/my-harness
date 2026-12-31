@@ -180,7 +180,7 @@ def event(
         "phase": phase,
         "path": mask_secrets(str(path)) if path is not None else None,
         "sha": sha,
-        "status": mask_secrets(status),
+        "status": mask_secrets(status if isinstance(status, str) else str(status)),
         "durationMs": duration_ms,
     }
     context.log_path.parent.mkdir(parents=True, exist_ok=True)
